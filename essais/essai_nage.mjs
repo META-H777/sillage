@@ -1,13 +1,14 @@
 // SILLAGE - contrôle de la nage sans affichage : mêmes mesures que le contrôle du prototype d'origine.
 // Usage : node Web/essais/essai_nage.mjs
-import { Moteur, commandesVides } from '../js/nage.js';
+import { Moteur, REGLAGES, commandesVides } from '../js/nage.js';
 import { Piste, MONDE, hauteur, distance, anneaux } from '../js/recif.js';
 import { Pilote } from '../js/pilote.js';
 
 const DT = 1 / 60;
 const f = (v) => v.toFixed(2);
 
-function libre() { const m = new Moteur(); m.reset(0, -6, 0, 0); return m; }
+const SANS_CHAINE = { ...REGLAGES, chainStep: 0 }; // les mesures du GDD V1 datent d'avant la chaîne
+function libre(T = SANS_CHAINE) { const m = new Moteur(T); m.reset(0, -6, 0, 0); return m; }
 
 // Croisière
 let m = libre();
@@ -24,8 +25,8 @@ console.log('croisière', f(m.speed), '(attendu 7,01)');
 }
 
 // Sprint : battements à intervalle fixe
-function sprint(intervalle) {
-  const mm = libre();
+function sprint(intervalle, T) {
+  const mm = libre(T);
   for (let i = 0; i < 600; i++) { mm.pas(commandesVides(), DT); mm.breath = 100; }
   let prochain = mm.clock, somme = 0, n = 0;
   for (let i = 0; i < 60 * 14; i++) {
@@ -37,6 +38,7 @@ function sprint(intervalle) {
   return somme / n;
 }
 console.log('sprint parfait', f(sprint(0.6)), '(9,20)  bon', f(sprint(0.7)), '(8,50)  raté', f(sprint(0.85)), '(7,96)');
+console.log('sprint parfait, chaîne pleine', f(sprint(0.6, REGLAGES)), '(attendu 9,80)');
 
 // Saut : sortie à 8 m/s, 30° de pente
 {

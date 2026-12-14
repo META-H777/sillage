@@ -10,6 +10,14 @@ const TOURS = 3;
 const DECOMPTE = 3;
 const CLE_RECORD = 'sillage.meilleur.recif';
 const CLE_FANTOME = 'sillage.fantome.recif';
+const CLE_APPRIS = 'sillage.appris';
+const CLE_SON = 'sillage.son';
+const CLE_CARNET = 'sillage.carnet';
+const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
+// Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
+const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 105 }, { nom: 'argent', titre: 'Argent', temps: 92 }, { nom: 'or', titre: 'Or', temps: 82 }];
+const medailles = (t) => (t > 0 ? MEDAILLES.filter((m) => t <= m.temps).length : 0);
+const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* pas de vibreur */ } };
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -18,6 +26,10 @@ const el = {
   qualite: $('qualite'), message: $('message'), alerte: $('alerte'), joyBase: $('joy-base'), joyPouce: $('joy-pouce'), joyRepos: $('joy-repos'),
   accueil: $('accueil'), jouer: $('jouer'), arrivee: $('arrivee'), arriveeTitre: $('arrivee-titre'), arriveeTemps: $('arrivee-temps'),
   arriveeDetail: $('arrivee-detail'), rejouer: $('rejouer'), son: $('son'), recommencer: $('recommencer'), chargement: $('chargement'), aide: $('aide'),
+  objectif: $('objectif'), etiquette: $('etiquette'), lecon: $('lecon'), leconEtape: $('lecon-etape'), leconTexte: $('lecon-texte'), leconPas: $('lecon-pas'),
+  passer: $('passer'), palmares: $('palmares'), revoir: $('revoir'), podium: $('podium'), arriveeSuite: $('arrivee-suite'),
+  carnet: $('carnet'), carnetTexte: $('carnet-texte'), ouvrirCarnet: $('ouvrir-carnet'), ouvrirCarnet2: $('ouvrir-carnet-2'),
+  carnetCopier: $('carnet-copier'), carnetNouveau: $('carnet-nouveau'), carnetFermer: $('carnet-fermer'),
 };
 
 function formatTemps(s) {
@@ -34,39 +46,121 @@ function memoire(cle, valeur) {
   return null;
 }
 
-// ------------------------------------------------------------------ sons (coupés par défaut)
+// ------------------------------------------------------------------ sons et musique
+// Tout est fabriqué par le navigateur : une nappe lente qui change d'accord, un fond d'eau,
+// et une note par battement qui monte dans la gamme avec la chaîne. Le son démarre au bouton « Jouer ».
+const ACCORDS = [[146.83, 220.0, 369.99], [123.47, 185.0, 293.66], [98.0, 146.83, 246.94], [110.0, 164.81, 277.18]];
+const GAMME = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.26, 739.99, 880.0];
 class Sons {
-  constructor() { this.actif = false; this.ctx = null; }
-  basculer() {
-    this.actif = !this.actif;
-    if (this.actif && !this.ctx) {
-      try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { this.actif = false; }
-    }
-    if (this.ctx && this.actif) this.ctx.resume().catch(() => {});
-    return this.actif;
+  constructor() {
+    this.voulu = !MUET && memoire(CLE_SON) !== '0';
+    this.actif = false; this.ctx = null; this.accord = 0; this.duree = 0; this.tic = null;
   }
-  note(freq, duree, volume = 0.12, type = 'sine', glisse = 0) {
-    if (!this.actif || !this.ctx) return;
-    const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+  /** À appeler depuis un geste du joueur : les navigateurs refusent le son avant. */
+  demarrer() {
+    if (!this.voulu) return false;
+    if (!this.ctx) {
+      try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.monter(); }
+      catch (_) { this.ctx = null; this.voulu = false; return false; }
+    }
+    this.ctx.resume().catch(() => {});
+    this.actif = true;
+    this.sortie.gain.setTargetAtTime(1, this.ctx.currentTime, 0.08);
+    return true;
+  }
+  basculer() {
+    this.voulu = !this.voulu;
+    memoire(CLE_SON, this.voulu ? '1' : '0');
+    if (this.voulu) this.demarrer();
+    else if (this.ctx) { this.actif = false; this.sortie.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); }
+    return this.voulu;
+  }
+  veille(cachee) {
+    if (!this.ctx) return;
+    if (cachee) this.ctx.suspend().catch(() => {}); else if (this.actif) this.ctx.resume().catch(() => {});
+  }
+  monter() {
+    const c = this.ctx;
+    this.sortie = c.createGain(); this.sortie.gain.value = 0;
+    const limiteur = c.createDynamicsCompressor();
+    this.sortie.connect(limiteur); limiteur.connect(c.destination);
+    // Nappe : trois notes, deux voix légèrement désaccordées par note, adoucies par un filtre qui s'ouvre avec la chaîne.
+    this.filtre = c.createBiquadFilter(); this.filtre.type = 'lowpass'; this.filtre.frequency.value = 520; this.filtre.Q.value = 0.6;
+    const nappe = c.createGain(); nappe.gain.value = 0.0001; nappe.gain.setTargetAtTime(1, c.currentTime, 2.5);
+    this.filtre.connect(nappe); nappe.connect(this.sortie);
+    this.voix = [];
+    ACCORDS[0].forEach((f, i) => {
+      for (const d of [-6, 7]) {
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = d; g.gain.value = i === 0 ? 0.05 : 0.034;
+        o.connect(g); g.connect(this.filtre); o.start();
+        this.voix.push({ o, i });
+      }
+    });
+    // Fond d'eau : un grondement sourd en boucle.
+    const n = c.sampleRate * 2, buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+    let b = 0;
+    for (let i = 0; i < n; i++) { b = b * 0.985 + (Math.random() * 2 - 1) * 0.015; d[i] = b * 5 * Math.min(1, i / 2000, (n - i) / 2000); }
+    const eau = c.createBufferSource(), ge = c.createGain();
+    eau.buffer = buf; eau.loop = true; ge.gain.value = 0.16;
+    eau.connect(ge); ge.connect(this.sortie); eau.start();
+  }
+  maj(dt) {
+    if (!this.actif) return;
+    this.duree += dt;
+    if (this.duree < 4.8) return;
+    this.duree = 0;
+    this.accord = (this.accord + 1) % ACCORDS.length;
+    const t = this.ctx.currentTime;
+    this.voix.forEach((v) => v.o.frequency.setTargetAtTime(ACCORDS[this.accord][v.i], t, 0.5));
+  }
+  /** La musique s'éclaircit quand la chaîne monte. */
+  intensite(chaine) { if (this.actif) this.filtre.frequency.setTargetAtTime(520 + chaine * 240, this.ctx.currentTime, 0.4); }
+  note(freq, duree, volume = 0.12, type = 'sine', glisse = 0, dans = 0) {
+    if (!this.actif) return null;
+    const t = this.ctx.currentTime + dans, o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (glisse) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + glisse), t + duree);
     g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.0001, t + duree);
-    o.connect(g).connect(this.ctx.destination); o.start(t); o.stop(t + duree + 0.02);
+    o.connect(g); g.connect(this.sortie); o.start(t); o.stop(t + duree + 0.02);
+    return o;
   }
   souffle(duree, volume, freq) {
-    if (!this.actif || !this.ctx) return;
+    if (!this.actif) return;
     const c = this.ctx, n = Math.floor(c.sampleRate * duree), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
     const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
     s.buffer = buf; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = volume;
-    s.connect(f).connect(g).connect(c.destination); s.start();
+    s.connect(f); f.connect(g); g.connect(this.sortie); s.start();
   }
-  battement(q) { this.souffle(0.16, 0.25, q === 2 ? 1400 : 800); if (q === 2) this.note(880, 0.14, 0.07); else if (q === 0) this.note(160, 0.12, 0.06, 'triangle'); }
-  anneau() { this.note(660, 0.12, 0.08); setTimeout(() => this.note(990, 0.18, 0.07), 70); }
+  battement(q, chaine) {
+    this.souffle(0.16, 0.22, q === 2 ? 1500 : 850);
+    if (q === 0) { this.note(150, 0.16, 0.08, 'triangle', -40); return; }
+    const f = GAMME[Math.min(chaine, GAMME.length - 1)];
+    this.note(f, q === 2 ? 0.42 : 0.25, q === 2 ? 0.11 : 0.07, 'triangle');
+    if (q === 2) this.note(f * 2, 0.3, 0.035);
+  }
+  /** Petit « tic » à l'instant idéal du prochain battement : le rythme s'entend autant qu'il se voit. */
+  guide(dans) {
+    if (this.tic) { try { this.tic.stop(); } catch (_) { /* déjà joué */ } }
+    this.tic = dans > 0.05 ? this.note(1320, 0.04, 0.03, 'sine', 0, dans) : null;
+  }
+  anneau() { this.note(660, 0.12, 0.08); this.note(990, 0.18, 0.07, 'sine', 0, 0.07); }
   plouf() { this.souffle(0.5, 0.35, 1800); }
   bip(haut) { this.note(haut ? 880 : 440, haut ? 0.5 : 0.16, 0.12, 'triangle'); }
   choc() { this.note(110, 0.25, 0.16, 'sawtooth', -60); }
-  tour() { [523, 659, 784].forEach((f, i) => setTimeout(() => this.note(f, 0.2, 0.09, 'triangle'), i * 90)); }
+  coeur() { this.note(62, 0.16, 0.22); this.note(55, 0.2, 0.18, 'sine', 0, 0.2); }
+  tour() { [523, 659, 784].forEach((f, i) => this.note(f, 0.2, 0.09, 'triangle', 0, i * 0.09)); }
+  reussi() { [587, 740, 880, 1175].forEach((f, i) => this.note(f, 0.3, 0.09, 'triangle', 0, i * 0.11)); }
+}
+
+// ------------------------------------------------------------------ carnet de test
+// Ce que le joueur a fait, gardé sur l'appareil seulement : rien n'est envoyé nulle part.
+function carnetVide() {
+  return { etapes: [null, null, null], ecole: '', lancees: 0, finies: 0, relances: 0, rejouees: 0, temps: [], parfaits: 0, bons: 0, rates: 0, premierParfait: null, chaine: 0, chocs: 0, sauts: 0, jeu: 0 };
+}
+function lireCarnet() {
+  try { return Object.assign(carnetVide(), JSON.parse(memoire(CLE_CARNET) || '{}')); } catch (_) { return carnetVide(); }
 }
 
 // ------------------------------------------------------------------ outils de lissage
@@ -103,6 +197,10 @@ class Partie {
     this.mesure = { somme: 0, n: 0, attente: 3 };
     this.bulles = 0;
     this.cache = {};
+    this.ecole = null;           // apprentissage en jouant : { etape, fait, but, temps }
+    this.appris = memoire(CLE_APPRIS) === '1';
+    this.carnet = lireCarnet();
+    this.chaineMax = 0; this.anneauxPasses = 0; this.dernierCoeur = 0; this.battementPrec = -10;
     this.brancher();
     this.recommencer();
   }
@@ -111,20 +209,40 @@ class Partie {
     const m = this.moteur, r = this.rendu;
     const queue = (dist) => { const f = m.avant({}); return [m.pos.x - f.x * dist, m.pos.y - f.y * dist, m.pos.z - f.z * dist]; };
     m.evenements.battement = (q) => {
+      const enRythme = m.lastKickTime - this.battementPrec <= m.T.beatPeriod * 2;
+      const perdue = this.chainePrec >= 3 && m.chain === 0;
+      this.battementPrec = m.lastKickTime;
+      this.chainePrec = m.chain;
       if (!this.demo) {
-        this.afficherQualite(q === 2 ? 'Parfait' : q === 1 ? 'Bon' : 'Raté', q === 2 ? 'or' : q === 1 ? 'blanc' : 'rate');
-        this.sons.battement(q);
+        const texte = perdue ? 'Chaîne perdue' : q === 2 ? (m.chain >= 2 ? 'Parfait ×' + m.chain : 'Parfait') : q === 1 ? 'Bon' : 'Raté';
+        this.afficherQualite(texte, q === 2 ? 'or' : q === 1 ? 'blanc' : 'rate');
+        this.sons.battement(q, m.chain);
+        this.sons.intensite(m.chain);
+        this.sons.guide(m.T.beatPeriod - (m.clock - m.lastKickTime));
+        vibrer(q === 2 ? 18 : q === 1 ? 8 : 0);
+        this.chaineMax = Math.max(this.chaineMax, m.chain);
+        this.noter((c) => {
+          if (q === 2) c.parfaits++; else if (q === 1) c.bons++; else c.rates++;
+          if (q === 2 && c.premierParfait === null) c.premierParfait = Math.round(c.jeu);
+          c.chaine = Math.max(c.chaine, m.chain);
+        });
+        if (this.ecole && this.ecole.etape === 2) { this.ecole.touche = true; if (enRythme && q >= 1) this.ecole.fait++; }
       }
       const [x, y, z] = queue(1.1);
-      r.gerbe(x, y, z, q === 2 ? 9 : 5, 1.2, 0);
+      r.gerbe(x, y, z, (q === 2 ? 9 : 5) + m.chain, 1.2, 0);
     };
+    m.evenements.respire = () => { if (this.ecole && this.ecole.etape === 3) this.ecole.fait++; };
     m.evenements.vrilleBonus = (parfait) => { if (!this.demo) this.dire(parfait ? 'Vrille parfaite  +3 m/s' : 'Vrille  +1,5 m/s', parfait ? 'or' : 'lagon', 1.1, 'moyen'); };
     m.evenements.choc = (angle) => {
-      if (angle >= m.T.frontalAngle && !this.demo) { this.dire('Choc !', 'rouge', 0.8, 'moyen'); this.sons.choc(); }
+      if (angle >= m.T.frontalAngle && !this.demo) {
+        this.dire('Choc !', 'rouge', 0.8, 'moyen'); this.sons.choc(); vibrer(60);
+        this.chainePrec = 0; this.sons.intensite(0);
+        this.noter((c) => { c.chocs++; });
+      }
       r.gerbe(m.pos.x, m.pos.y, m.pos.z, 8, 2.2, 0);
     };
     m.evenements.saut = () => {
-      if (!this.demo) { this.afficherQualite('Saut', 'lagon'); this.sons.plouf(); }
+      if (!this.demo) { this.afficherQualite('Saut', 'lagon'); this.sons.plouf(); this.sons.guide(0); this.noter((c) => { c.sauts++; }); }
       r.gerbe(m.pos.x, 0, m.pos.z, 26, 2.6, 1);
     };
     m.evenements.entree = (q) => {
@@ -138,25 +256,76 @@ class Partie {
     };
 
     el.jouer.addEventListener('click', () => this.lancer());
-    el.rejouer.addEventListener('click', () => this.recommencer());
-    el.recommencer.addEventListener('click', () => { if (!this.demo) this.recommencer(); });
+    el.revoir.addEventListener('click', () => { this.appris = false; this.lancer(); });
+    el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.recommencer(); });
+    el.recommencer.addEventListener('click', () => {
+      if (this.demo || this.ecole) return;
+      if (this.etat === 'course') this.noter((c) => { c.relances++; });
+      this.recommencer();
+    });
+    el.passer.addEventListener('click', () => { if (this.ecole) this.finirEcole('passé'); });
     el.son.addEventListener('click', () => this.basculerSon());
+    el.ouvrirCarnet.addEventListener('click', () => this.montrerCarnet());
+    el.ouvrirCarnet2.addEventListener('click', () => this.montrerCarnet());
+    el.carnetFermer.addEventListener('click', () => { el.carnet.hidden = true; });
+    el.carnetCopier.addEventListener('click', () => {
+      try { navigator.clipboard.writeText(el.carnetTexte.textContent).then(() => { el.carnetCopier.textContent = 'Copié'; }).catch(() => {}); } catch (_) { /* copie refusée */ }
+    });
+    el.carnetNouveau.addEventListener('click', () => {
+      // Remet l'appareil à neuf pour le testeur suivant : apprentissage, record, fantôme et carnet.
+      this.fige = true; // plus rien ne doit être réécrit pendant le rechargement
+      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      location.reload();
+    });
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
-      if (e.code === 'KeyR' && !this.demo) this.recommencer();
+      if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
       if ((e.code === 'Enter' || e.code === 'Space') && this.demo && this.pret) this.lancer();
       else if (e.code === 'Enter' && this.etat === 'arrivee') this.recommencer();
     });
     window.addEventListener('resize', () => this.rendu.redimensionner());
-    document.addEventListener('visibilitychange', () => { this.dernier = 0; });
+    document.addEventListener('visibilitychange', () => { this.dernier = 0; this.sons.veille(document.hidden); if (document.hidden) this.rangerCarnet(); });
+    this.afficherSon();
+    this.afficherPalmares();
   }
 
-  basculerSon() {
-    const actif = this.sons.basculer();
-    el.son.setAttribute('aria-pressed', actif ? 'true' : 'false');
-    el.son.textContent = actif ? 'Son : oui' : 'Son : non';
+  // ------------------------------------------------------------------ carnet de test
+  noter(f) { if (!this.auto && !this.demo) { f(this.carnet); this.carnetSale = true; } }
+  rangerCarnet() { if (this.carnetSale && !this.fige) { this.carnetSale = false; memoire(CLE_CARNET, JSON.stringify(this.carnet)); } }
+  montrerCarnet() {
+    this.rangerCarnet();
+    const c = this.carnet, total = c.parfaits + c.bons + c.rates, pc = (v) => (total ? Math.round(v / total * 100) : 0) + ' %';
+    const noms = ['diriger', 'battre', 'respirer'];
+    const etapes = c.etapes.map((t, i) => noms[i] + ' ' + (t === null ? 'non fait' : t + ' s')).join(', ');
+    el.carnetTexte.textContent = [
+      'Apprentissage : ' + (c.ecole || 'pas commencé') + ' (' + etapes + ')',
+      'Courses : ' + c.lancees + ' lancées, ' + c.finies + ' finies',
+      'Recommencées en route : ' + c.relances + ' · Rejouées après l\'arrivée : ' + c.rejouees,
+      'Temps : ' + (c.temps.length ? c.temps.map(formatTemps).join(', ') : 'aucun'),
+      'Battements : ' + total + ' · parfaits ' + pc(c.parfaits) + ' · bons ' + pc(c.bons) + ' · ratés ' + pc(c.rates),
+      'Premier « Parfait » : ' + (c.premierParfait === null ? 'jamais' : 'après ' + c.premierParfait + ' s de jeu'),
+      'Plus longue chaîne : ' + c.chaine + ' · Chocs : ' + c.chocs + ' · Sauts : ' + c.sauts,
+      'Temps de jeu : ' + Math.floor(c.jeu / 60) + ' min ' + Math.round(c.jeu % 60) + ' s',
+    ].join('\n');
+    el.carnetCopier.textContent = 'Copier';
+    el.carnet.hidden = false;
   }
+
+  afficherSon() {
+    el.son.setAttribute('aria-pressed', this.sons.voulu ? 'true' : 'false');
+    el.son.textContent = this.sons.voulu ? 'Son : oui' : 'Son : non';
+  }
+
+  afficherPalmares() {
+    const n = medailles(this.record);
+    el.palmares.hidden = !(this.record > 0);
+    el.palmares.textContent = 'Record ' + formatTemps(this.record) + (n ? ' · médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][n] : '');
+    el.revoir.hidden = !this.appris;
+    el.ouvrirCarnet.hidden = !(this.carnet.jeu > 0);
+  }
+
+  basculerSon() { this.sons.basculer(); this.afficherSon(); }
 
   /** Quitte l'écran d'accueil et donne les commandes au joueur. */
   lancer() {
@@ -170,16 +339,15 @@ class Partie {
         if (p && p.then) p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {});
       } catch (_) { /* refusé : on joue dans la fenêtre */ }
     }
-    this.recommencer();
+    this.sons.demarrer();
+    if (this.appris) this.recommencer(); else this.commencerEcole();
   }
 
-  recommencer() {
-    if (!this.demo) this.courses = (this.courses || 0) + 1;
+  /** Ramène Nao sur la ligne de départ et remet la course à zéro. */
+  auDepart() {
     const d = this.piste.pointA(0), t = this.piste.tangenteA(0);
     this.moteur.reset(d.x, d.y, d.z, Math.atan2(-t.x, t.z) / DEG);
     this.memoriser();
-    this.etat = 'decompte';
-    this.decompte = this.demo ? 0.6 : DECOMPTE;
     this.dernierCompte = 0;
     this.tics = 0; this.temps = 0; this.tour = 1; this.toursFaits = 0; this.debutTour = 0;
     this.tempsTours = [];
@@ -188,11 +356,68 @@ class Partie {
     this.progres = 0;
     this.enregistrement = [];
     this.cotes = this.rendu.anneaux.map(() => null);
+    this.chaineMax = 0; this.chainePrec = 0; this.anneauxPasses = 0; this.battementPrec = -10;
     this.commandes.vider();
     this.cam.pret = false;
     el.arrivee.hidden = true;
     this.message.jusqua = 0;
+    this.sons.intensite(0);
     this.rendu.fantome && (this.rendu.fantome.visible = false);
+  }
+
+  recommencer() {
+    this.ecole = null;
+    if (!this.demo) { this.courses = (this.courses || 0) + 1; this.noter((c) => { c.lancees++; }); }
+    this.auDepart();
+    this.etat = 'decompte';
+    this.decompte = this.demo ? 0.6 : DECOMPTE;
+  }
+
+  // ------------------------------------------------------------------ apprentissage en jouant
+  // Un geste à la fois, sans texte à lire avant : diriger, puis battre en rythme, puis remonter respirer.
+  commencerEcole() {
+    this.auDepart();
+    this.etat = 'ecole';
+    this.ecole = { etape: 0, fait: 0, but: 0, temps: 0, debut: 0 };
+    this.noter((c) => { c.ecole = 'commencé'; });
+    this.etapeSuivante();
+  }
+
+  etapeSuivante() {
+    const e = this.ecole;
+    if (e.etape >= 1 && e.etape <= 3) {
+      const reussi = e.fait >= e.but, duree = Math.round(e.temps);
+      this.noter((c) => { c.etapes[e.etape - 1] = reussi ? duree : null; });
+      if (reussi) { this.sons.reussi(); vibrer(25); }
+    }
+    e.etape++; e.fait = 0; e.temps = 0; e.touche = false;
+    e.but = [0, 2, 3, 1, 0][e.etape];
+    if (e.etape === 3) this.moteur.breath = 40;
+    if (e.etape === 4) e.attente = 1.6;
+  }
+
+  finirEcole(comment) {
+    this.appris = true;
+    memoire(CLE_APPRIS, '1');
+    this.noter((c) => { c.ecole = comment; });
+    this.rangerCarnet();
+    this.recommencer();
+  }
+
+  pasEcole() {
+    const e = this.ecole, m = this.moteur;
+    const joueur = this.commandes.lire();
+    let c = joueur;
+    if (this.auto) c = this.pilote.lire();
+    else if (e.etape === 1) { c.kick = false; c.spin = 0; }                        // on ne fait que diriger
+    else if (e.etape === 2) { c = this.pilote.lire(); c.kick = joueur.kick; c.kickAge = joueur.kickAge; } // Nao suit la piste seul, on ne fait que battre
+    m.pas(c, DT);
+    this.securiteFond();
+    if (e.etape < 3) m.breath = m.T.breathCapacity;
+    this.suivreAnneaux();
+    e.temps += DT;
+    if (e.etape === 4) { e.attente -= DT; if (e.attente <= 0) this.finirEcole('terminé'); return; }
+    if (e.fait >= e.but || e.temps > 45) this.etapeSuivante();
   }
 
   memoriser() {
@@ -204,6 +429,7 @@ class Partie {
   pas() {
     const m = this.moteur;
     this.memoriser();
+    if (this.etat === 'ecole') { this.pasEcole(); return; }
     if (this.etat === 'decompte') {
       this.commandes.vider();
       this.decompte -= DT;
@@ -270,7 +496,9 @@ class Partie {
       const cote = Math.sqrt(Math.max(0, lx * lx + ly * ly + lz * lz - axe * axe));
       if (this.cotes[i] !== null && Math.sign(axe) !== Math.sign(this.cotes[i]) && Math.abs(axe) < 3 && cote < a.rayon) {
         a.pulse = 1;
-        if (!this.demo) this.sons.anneau();
+        this.anneauxPasses++;
+        if (this.ecole && this.ecole.etape === 1 && i > 0) this.ecole.fait++; // l'anneau de départ se franchit tout seul : il ne compte pas
+        if (!this.demo) { this.sons.anneau(); vibrer(12); }
       }
       this.cotes[i] = axe;
     });
@@ -278,6 +506,7 @@ class Partie {
 
   finir() {
     this.etat = 'arrivee';
+    const avant = medailles(this.record);
     this.nouveauRecord = !(this.record > 0) || this.temps < this.record;
     if (this.nouveauRecord) {
       this.record = this.temps;
@@ -285,11 +514,31 @@ class Partie {
       memoire(CLE_RECORD, String(this.temps));
       memoire(CLE_FANTOME, JSON.stringify(this.fantomeRecord));
     }
-    el.arriveeTitre.textContent = this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
+    const gagnees = medailles(this.temps), total = medailles(this.record);
+    el.arriveeTitre.textContent = total > avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
     el.arriveeTemps.textContent = formatTemps(this.temps);
-    el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ') + '\nRecord  ' + formatTemps(this.record);
+    el.podium.replaceChildren(...MEDAILLES.map((md, i) => {
+      const d = document.createElement('div');
+      d.className = 'medaille ' + md.nom + (i < total ? ' gagnee' : '');
+      const nom = document.createElement('b'); nom.textContent = md.titre;
+      const t = document.createElement('span'); t.textContent = formatTemps(md.temps);
+      d.append(nom, t);
+      return d;
+    }));
+    const suivante = MEDAILLES[total];
+    el.arriveeSuite.textContent = suivante
+      ? suivante.titre + ' : il te manque ' + (this.record - suivante.temps).toFixed(2).replace('.', ',') + ' s'
+      : 'Les trois médailles sont à toi. Bats ton fantôme !';
+    el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ')
+      + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Plus longue chaîne ×' + this.chaineMax
+      + (this.nouveauRecord ? '' : '\nRecord  ' + formatTemps(this.record));
     this.message.jusqua = 0;
     this.qualite.jusqua = 0;
+    this.sons.guide(0);
+    if (gagnees > 0 || this.nouveauRecord) this.sons.reussi();
+    this.noter((c) => { c.finies++; c.temps.push(+this.temps.toFixed(2)); if (c.temps.length > 12) c.temps.shift(); });
+    this.rangerCarnet();
+    this.afficherPalmares();
     el.arrivee.hidden = false;
     el.rejouer.focus({ preventScroll: true });
   }
@@ -337,7 +586,7 @@ class Partie {
 
     // Bulles dans le sillage
     if (!m.airborne && this.etat !== 'decompte') {
-      this.bulles += Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 14 : 5) * dt;
+      this.bulles += Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 14 : 5 + m.chain) * dt;
       const f = m.avant({});
       while (this.bulles >= 1) {
         this.bulles -= 1;
@@ -426,6 +675,9 @@ class Partie {
     this.ecrire(el.chrono, formatTemps(Math.max(0.001, this.temps)));
     this.ecrire(el.tour, 'TOUR ' + this.tour + '/' + TOURS);
     this.ecrire(el.record, 'Record  ' + formatTemps(this.record));
+    const visee = MEDAILLES[medailles(this.record)];
+    this.ecrire(el.objectif, visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
+    this.lecon();
     this.ecrire(el.vitesse, m.vitesseMonde.toFixed(1).replace('.', ',') + ' m/s');
     el.passage.style.opacity = t < this.passage.jusqua ? 1 : 0;
 
@@ -449,10 +701,13 @@ class Partie {
       el.souffleTitre.textContent = alerte ? 'REMONTE RESPIRER' : 'SOUFFLE';
     }
     el.alerte.style.opacity = alerte ? ((1 - m.breath / T.breathAlert) * 0.55 * (0.6 + 0.4 * Math.sin(t * 12))).toFixed(3) : 0;
+    if (alerte && t - this.dernierCoeur > 0.9) { this.dernierCoeur = t; this.sons.coeur(); }
 
     // Rythme : l'anneau se referme sur le cercle à l'instant idéal du prochain battement.
     const depuis = m.clock - m.lastKickTime;
-    const montre = this.etat === 'course' && !m.airborne && depuis < T.beatPeriod * 2;
+    const montre = (this.etat === 'course' || this.etat === 'ecole') && !m.airborne && depuis < T.beatPeriod * 2;
+    this.ecrire(el.etiquette, m.chain >= 2 ? '×' + m.chain : 'TOUCHE');
+    if (this.cache.chaine !== m.chain) { this.cache.chaine = m.chain; el.rythme.dataset.chaine = m.chain >= 6 ? 'haute' : m.chain >= 2 ? 'oui' : 'non'; }
     el.rythme.dataset.actif = montre ? '1' : '0';
     if (montre) {
       const k = depuis / T.beatPeriod;
@@ -466,13 +721,28 @@ class Partie {
     const j = this.commandes.joystick;
     el.joyBase.hidden = el.joyPouce.hidden = !j.actif;
     el.joyRepos.hidden = j.actif || this.etat === 'arrivee';
-    // Conseils des deux pouces : pendant le décompte et les premières secondes de la toute première course.
-    const conseils = this.courses <= 1 && (this.etat === 'decompte' || (this.etat === 'course' && this.temps < 7)) ? '1' : '0';
+    // Le troisième geste, la vrille, est présenté au départ des deux premières courses.
+    const conseils = this.courses <= 2 && (this.etat === 'decompte' || (this.etat === 'course' && this.temps < 6)) ? '1' : '0';
     if (this.cache.conseils !== conseils) { this.cache.conseils = conseils; el.hud.dataset.conseils = conseils; }
     if (j.actif) {
       el.joyBase.style.transform = 'translate(' + (j.ox - j.rayon) + 'px,' + (j.oy - j.rayon) + 'px)';
       el.joyPouce.style.transform = 'translate(' + (j.px - 26) + 'px,' + (j.py - 26) + 'px)';
     }
+  }
+
+  /** Bandeau de l'apprentissage : une consigne à la fois, avec ses pastilles de progression. */
+  lecon() {
+    const e = this.ecole, etape = e ? e.etape : 0;
+    if (this.cache.etape !== etape) { this.cache.etape = etape; el.hud.dataset.ecole = String(etape); el.lecon.hidden = !e; }
+    if (!e) return;
+    const clavier = document.documentElement.dataset.commande === 'clavier';
+    const texte = etape === 1 ? (clavier ? 'Dirige Nao avec les flèches' : 'Glisse le pouce gauche pour diriger Nao')
+      : etape === 2 ? (!e.touche ? (clavier ? 'Appuie sur Espace' : 'Touche le bouton rond') : (clavier ? 'Rappuie pile quand l\'anneau se referme' : 'Retouche pile quand l\'anneau se referme'))
+      : etape === 3 ? (clavier ? 'Flèche du haut : remonte respirer à la surface' : 'Pousse le pouce gauche vers le haut : remonte respirer')
+      : 'Bravo ! En route pour 3 tours';
+    this.ecrire(el.leconTexte, texte);
+    this.ecrire(el.leconEtape, etape <= 3 ? 'Geste ' + etape + ' sur 3' : '');
+    this.ecrire(el.leconPas, etape <= 3 ? '●'.repeat(Math.min(e.fait, e.but)) + '○'.repeat(Math.max(0, e.but - e.fait)) : '');
   }
 
   // ------------------------------------------------------------------ boucle
@@ -484,6 +754,8 @@ class Partie {
     this.dernier = s;
     this.horloge += dt;
     this.commandes.maj(dt);
+    this.sons.maj(dt);
+    if (!this.demo && !this.auto && this.etat !== 'arrivee') { this.carnet.jeu += dt; this.carnetSale = true; }
     this.acc += dt;
     let n = 0;
     while (this.acc >= DT && n < 6) { this.pas(); this.acc -= DT; n++; }
@@ -524,7 +796,7 @@ class Partie {
 
 // Le jeu est pensé pour le téléphone : l'interface tactile est celle par défaut.
 // L'aide du clavier n'apparaît que si quelqu'un se sert vraiment d'un clavier, et disparaît au premier toucher.
-const TOUCHES_JEU = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyQ', 'KeyA', 'KeyE', 'ShiftLeft', 'ShiftRight'];
+const TOUCHES_JEU = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyQ', 'KeyA', 'KeyE'];
 window.addEventListener('keydown', (e) => { if (TOUCHES_JEU.includes(e.code)) document.documentElement.dataset.commande = 'clavier'; });
 window.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') document.documentElement.dataset.commande = 'tactile'; }, true);
 

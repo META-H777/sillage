@@ -16,6 +16,9 @@ export const REGLAGES = {
   beatPeriod: 0.6, perfectWindow: 0.07, goodWindow: 0.14,
   impulsePerfect: 2.6, impulseGood: 2.0, impulseMiss: 1.4,
   costPerfect: 3, costGood: 4, costMiss: 5, minKickInterval: 0.3, impulseSpread: 0.1,
+  // Chaîne : chaque battement parfait d'affilée renforce les suivants (+4 % par cran, 8 crans au plus).
+  // Un battement raté, un rythme abandonné ou un choc de face la remet à zéro ; un saut la met en attente.
+  chainStep: 0.04, chainMax: 8,
   // Souffle
   breathCapacity: 100, breathDrain: 2.5, spinCost: 8, breathAlert: 25, emptySpeedCap: 4, breatheDepth: 0.3,
   // Saut
@@ -94,6 +97,8 @@ export class Moteur {
     this.clock = 0;
     this.lastKickTime = -10;
     this.lastKickQuality = 1;
+    this.chain = 0;
+    this.chainHold = false;
     this.gliding = this.braking = false;
     this.spinStart = this.spinEnd = -10;
     this.spinDir = 0;
@@ -197,6 +202,7 @@ export class Moteur {
         this.airSpinDone = false;
         this.spinInAir = this.vrilleEnCours;
         this.gliding = this.braking = false;
+        this.chainHold = true;
         this.emettre('saut');
       } else {
         this.pos.y = -0.05;
@@ -257,13 +263,18 @@ export class Moteur {
     const since = kickTime - this.lastKickTime;
     if (since < T.minKickInterval || this.breath <= 0) return;
 
+    const froid = since > T.beatPeriod * 2;
     let q; // 0 raté, 1 bon, 2 parfait
-    if (since > T.beatPeriod * 2) q = 1; // rythme repris à froid
+    if (froid) q = 1; // rythme repris à froid
     else {
       const err = Math.abs(since - T.beatPeriod);
       q = err <= T.perfectWindow ? 2 : err <= T.goodWindow ? 1 : 0;
     }
-    const impulse = q === 2 ? T.impulsePerfect : q === 1 ? T.impulseGood : T.impulseMiss;
+    if (q === 2) this.chain = Math.min(T.chainMax, this.chain + 1);
+    else if (q === 0 || (froid && !this.chainHold)) this.chain = 0;
+    this.chainHold = false;
+    let impulse = q === 2 ? T.impulsePerfect : q === 1 ? T.impulseGood : T.impulseMiss;
+    if (q > 0) impulse *= 1 + T.chainStep * this.chain;
     const cost = q === 2 ? T.costPerfect : q === 1 ? T.costGood : T.costMiss;
     this.breath = Math.max(0, this.breath - cost);
     this.pendingImpulse += impulse;
@@ -360,7 +371,7 @@ export class Moteur {
       this.speed *= 1 - perte;
       this.pendingImpulse = 0;
     }
-    if (angle >= T.frontalAngle) this.stunUntil = this.clock + T.stunDuration;
+    if (angle >= T.frontalAngle) { this.stunUntil = this.clock + T.stunDuration; this.chain = 0; }
     this.emettre('choc', angle);
   }
 

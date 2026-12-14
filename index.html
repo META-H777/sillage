@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#04233f">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Sillage</title>
-<meta name="claude:search" content="Sillage est un jeu de course sous-marine en 3D où l'on pilote un jeune dauphin sur le circuit du Récif du Couchant. On dirige au pouce gauche, on bat de la queue en rythme pour sprinter, on remonte respirer et on saute hors de l'eau. Décor de récif corallien coloré au coucher du soleil, style low poly. Jeu de glisse, de nage et de contre-la-montre en trois tours, jouable sur téléphone et sur ordinateur.">
+<meta name="claude:search" content="Sillage est un jeu de course sous-marine en 3D où l'on pilote un jeune dauphin sur le circuit du Récif du Couchant. On dirige au pouce gauche, on bat de la queue en rythme pour sprinter et enchaîner les battements parfaits, on remonte respirer et on saute hors de l'eau. Trois médailles à gagner. Décor de récif corallien coloré au coucher du soleil, style low poly. Jeu de glisse, de nage et de contre-la-montre en trois tours, jouable sur téléphone et sur ordinateur.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
@@ -44,7 +44,8 @@
   .coin.c { left: 50%; transform: translateX(-50%); align-items: center; }
   .coin.d { right: calc(var(--droite) + 16px); align-items: flex-end; }
   #tour, #vitesse { font-size: clamp(18px, 4.4vmin, 34px); font-weight: 700; }
-  #record { font-size: clamp(12px, 2.8vmin, 20px); opacity: 0.85; }
+  #record, #objectif { font-size: clamp(12px, 2.8vmin, 20px); opacity: 0.85; }
+  #objectif { color: var(--or); }
   #chrono { font-size: clamp(26px, 6.6vmin, 52px); font-weight: 700; line-height: 1; }
   #passage { font-size: clamp(14px, 3.4vmin, 26px); color: var(--or); opacity: 0; transition: opacity 0.3s; }
   .boutons { display: flex; gap: 8px; margin-top: 6px; pointer-events: auto; }
@@ -72,7 +73,10 @@
   #rythme[data-actif="1"] { opacity: 1; }
   #rythme .cible, #pulsation { position: absolute; inset: 0; border-radius: 50%; }
   #rythme .cible { border: 3px solid rgba(242, 252, 255, 0.8); background: rgba(242, 252, 255, 0.1); display: grid; place-items: center; font-size: clamp(10px, 2.5vmin, 14px); letter-spacing: 0.08em; }
-  :root[data-commande="clavier"] #rythme .cible span { display: none; }
+  #etiquette { transition: color 0.2s; }
+  #rythme[data-chaine="oui"] #etiquette, #rythme[data-chaine="haute"] #etiquette { font-size: clamp(20px, 6vmin, 34px); font-weight: 700; letter-spacing: 0; color: var(--or); }
+  #rythme[data-chaine="haute"] .cible { border-color: var(--or); box-shadow: 0 0 18px rgba(255, 210, 94, 0.7); }
+  :root[data-commande="clavier"] #rythme[data-chaine="non"] #etiquette { visibility: hidden; }
   #pulsation { border: 4px solid rgba(242, 252, 255, 0.45); display: none; }
   #rythme[data-actif="1"] #pulsation { display: block; }
   #pulsation[data-juste="bon"] { border-color: var(--ecume); }
@@ -81,10 +85,23 @@
   #joy-repos { position: absolute; left: calc(var(--gauche) + var(--pouce-bord)); bottom: calc(var(--bas) + var(--pouce-bas)); width: var(--pouce); aspect-ratio: 1; border-radius: 50%; border: 3px dashed rgba(242, 252, 255, 0.45); display: grid; place-items: center; }
   #joy-repos::after { content: ""; width: 40%; aspect-ratio: 1; border-radius: 50%; background: rgba(242, 252, 255, 0.35); }
   .conseil { position: absolute; bottom: calc(var(--bas) + var(--pouce-bas) + var(--pouce) + 8px); font-size: clamp(11px, 2.8vmin, 16px); background: var(--voile); padding: 4px 11px; border-radius: 999px; text-shadow: none; opacity: 0; transition: opacity 0.4s; white-space: nowrap; }
-  #conseil-g { left: calc(var(--gauche) + var(--pouce-bord)); }
-  #conseil-d { right: calc(var(--droite) + var(--pouce-bord)); }
-  #hud[data-conseils="1"] .conseil { opacity: 1; }
+  #conseil-d { right: calc(var(--droite) + var(--pouce-bord) + var(--pouce) + 12px); bottom: calc(var(--bas) + var(--pouce-bas) + var(--pouce) * 0.35); }
+  #hud[data-conseils="1"][data-ecole="0"] .conseil { opacity: 1; }
   :root[data-commande="clavier"] #joy-repos, :root[data-commande="clavier"] .conseil { display: none; }
+
+  /* Apprentissage en jouant : une consigne à la fois, le reste de l'affichage attend. */
+  #lecon { position: absolute; left: 50%; top: calc(var(--haut) + 12px); transform: translateX(-50%); width: min(86vw, 640px); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  #lecon-etape { font-size: clamp(11px, 2.6vmin, 16px); letter-spacing: 0.08em; text-transform: uppercase; color: var(--lagon); }
+  #lecon-texte { font-size: clamp(18px, 5.2vmin, 34px); font-weight: 700; line-height: 1.15; text-wrap: balance; background: var(--voile); padding: 6px 18px; border-radius: 18px; text-shadow: none; }
+  #lecon-pas { font-size: clamp(18px, 5vmin, 30px); letter-spacing: 0.3em; color: var(--or); line-height: 1; }
+  #passer { display: none; }
+  #hud:not([data-ecole="0"]) #passer { display: inline-block; }
+  #hud:not([data-ecole="0"]) :is(.coin.g, .coin.c, #vitesse, #recommencer) { display: none; }
+  #hud:is([data-ecole="1"], [data-ecole="2"]) #souffle { display: none; }
+  #hud[data-ecole="1"] :is(#rythme, #qualite) { display: none; }
+  #hud[data-ecole="2"] :is(#joy-repos, #joy-base, #joy-pouce) { display: none; }
+  #hud[data-ecole="1"] #joy-repos, #hud[data-ecole="3"] #joy-repos, #hud[data-ecole="2"] #rythme .cible { animation: appel 1.1s ease-in-out infinite; border-color: var(--or); }
+  @keyframes appel { 50% { transform: scale(1.12); box-shadow: 0 0 22px rgba(255, 210, 94, 0.75); } }
 
   #joy-base, #joy-pouce { position: absolute; left: 0; top: 0; border-radius: 50%; }
   #joy-base { width: 140px; height: 140px; border: 3px solid rgba(242, 252, 255, 0.4); background: rgba(242, 252, 255, 0.06); }
@@ -103,8 +120,8 @@
   h1 span { color: var(--or); }
   h2 { margin: 0; font-size: clamp(30px, 9vmin, 72px); line-height: 1; font-weight: 700; color: var(--or); text-wrap: balance; }
   .sous-titre { margin: 0; font-size: clamp(15px, 3.6vmin, 24px); color: var(--lagon); }
-  .gestes { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; font-size: clamp(13px, 2.9vmin, 18px); font-weight: 500; line-height: 1.35; }
-  .gestes b { font-weight: 700; color: var(--or); }
+  #palmares { margin: 0; font-size: clamp(14px, 3.2vmin, 20px); color: var(--or); }
+  .rangee { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: auto; }
   .ordi { display: none; margin: 0; font-size: clamp(12px, 2.4vmin, 15px); font-weight: 500; opacity: 0.75; }
   @media (hover: hover) and (pointer: fine) { .ordi { display: block; } }
   .tourne { display: none; margin: 0; font-size: clamp(13px, 2.9vmin, 17px); color: var(--or); }
@@ -115,8 +132,20 @@
   #arrivee .gros { align-self: center; }
   #chargement { margin: 0; font-size: clamp(12px, 2.6vmin, 15px); font-weight: 500; opacity: 0.85; }
   #arrivee-temps { font-size: clamp(40px, 13vmin, 96px); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  #podium { display: flex; gap: clamp(8px, 2.4vmin, 18px); }
+  .medaille { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: clamp(74px, 19vmin, 112px); aspect-ratio: 1; border-radius: 50%; border: 3px dashed rgba(242, 252, 255, 0.4); color: rgba(242, 252, 255, 0.6); font-size: clamp(11px, 2.6vmin, 15px); font-variant-numeric: tabular-nums; }
+  .medaille b { font-size: clamp(13px, 3.2vmin, 19px); }
+  .medaille.gagnee { border-style: solid; color: var(--encre); box-shadow: 0 4px 0 rgba(4, 35, 63, 0.5); }
+  .medaille.gagnee.bronze { background: #e39a5b; border-color: #f6c79b; }
+  .medaille.gagnee.argent { background: #d5e3ec; border-color: #ffffff; }
+  .medaille.gagnee.or { background: var(--or); border-color: #fff0b8; }
+  #arrivee-suite { margin: 0; font-size: clamp(14px, 3.4vmin, 22px); color: var(--lagon); }
+  #carnet { justify-content: center; background: rgba(4, 35, 63, 0.92); }
+  #carnet .carte { margin: auto; max-width: min(640px, 100%); }
+  #carnet h2 { font-size: clamp(22px, 6vmin, 40px); }
+  #carnet-texte { margin: 0; font: 500 clamp(12px, 2.8vmin, 16px)/1.6 var(--police); white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
   #arrivee-detail { margin: 0; font-size: clamp(14px, 3.4vmin, 24px); font-weight: 500; white-space: pre-line; line-height: 1.5; font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -125,42 +154,41 @@
 <div id="alerte"></div>
 
 <div id="hud" hidden>
-  <div class="coin g"><div id="tour">TOUR 1/3</div><div id="record">Record  -:--.--</div></div>
+  <div class="coin g"><div id="tour">TOUR 1/3</div><div id="record">Record  -:--.--</div><div id="objectif"></div></div>
   <div class="coin c"><div id="chrono">0:00.00</div><div id="passage"></div></div>
   <div class="coin d">
     <div id="vitesse">0,0 m/s</div>
     <div class="boutons">
+      <button class="petit" id="passer" type="button">Passer</button>
       <button class="petit" id="recommencer" type="button">Recommencer</button>
-      <button class="petit" id="son" type="button" aria-pressed="false">Son : non</button>
+      <button class="petit" id="son" type="button" aria-pressed="true">Son : oui</button>
     </div>
   </div>
+  <div id="lecon" hidden><div id="lecon-etape"></div><div id="lecon-texte"></div><div id="lecon-pas"></div></div>
   <div id="message" class="message grand blanc"></div>
   <div id="souffle" data-etat="plein"><div id="souffle-titre">SOUFFLE</div><div class="barre"><div id="jauge"></div></div></div>
-  <div id="rythme" data-actif="0"><div class="cible"><span>TOUCHE</span></div><div id="pulsation" data-juste="loin"></div></div>
+  <div id="rythme" data-actif="0"><div class="cible"><span id="etiquette">TOUCHE</span></div><div id="pulsation" data-juste="loin"></div></div>
   <div id="qualite" class="qualite"></div>
   <div id="joy-repos"></div>
-  <div id="conseil-g" class="conseil">Glisse ici pour diriger</div>
-  <div id="conseil-d" class="conseil">Touche en rythme</div>
+  <div id="conseil-d" class="conseil">Balaye de côté : vrille</div>
   <div id="joy-base" hidden></div>
   <div id="joy-pouce" hidden></div>
   <div id="aide">Flèches : diriger · Espace : battement en rythme
-Espace maintenu : glisse · A / E : vrille
-Maj : frein · R : recommencer · M : son</div>
+A / E : vrille · R : recommencer · M : son</div>
 </div>
 
 <section id="accueil" class="ecran">
   <div class="carte">
     <h1>SILL<span>A</span>GE</h1>
     <p class="sous-titre">Récif du Couchant · 3 tours contre la montre</p>
-    <ul class="gestes">
-      <li><b>Pouce gauche</b> : glisse-le pour diriger Nao</li>
-      <li><b>Pouce droit, une touche</b> : battement de queue, en rythme avec le cercle</li>
-      <li><b>Pouce droit maintenu</b> : glisse · <b>balayage</b> : vrille</li>
-      <li><b>Remonte à la surface</b> pour respirer, et saute sous les arches</li>
-    </ul>
+    <p id="palmares" hidden></p>
     <p class="ordi">Sur ordinateur, ça se joue aussi aux flèches et à la barre d'espace.</p>
     <p class="tourne">Tourne ton téléphone en paysage pour mieux voir le récif.</p>
     <button class="gros" id="jouer" type="button" disabled>Jouer</button>
+    <div class="rangee">
+      <button class="petit" id="revoir" type="button" hidden>Réapprendre les gestes</button>
+      <button class="petit" id="ouvrir-carnet" type="button" hidden>Carnet de test</button>
+    </div>
     <p id="chargement">Nao arrive…</p>
   </div>
 </section>
@@ -169,8 +197,23 @@ Maj : frein · R : recommencer · M : son</div>
   <div class="carte">
     <h2 id="arrivee-titre">Arrivée</h2>
     <div id="arrivee-temps">0:00.00</div>
+    <div id="podium"></div>
+    <p id="arrivee-suite"></p>
     <p id="arrivee-detail"></p>
     <button class="gros" id="rejouer" type="button">Rejouer</button>
+    <button class="petit" id="ouvrir-carnet-2" type="button">Carnet de test</button>
+  </div>
+</section>
+
+<section id="carnet" class="ecran" hidden>
+  <div class="carte">
+    <h2>Carnet de test</h2>
+    <p id="carnet-texte"></p>
+    <div class="rangee">
+      <button class="petit" id="carnet-fermer" type="button">Fermer</button>
+      <button class="petit" id="carnet-copier" type="button">Copier</button>
+      <button class="petit" id="carnet-nouveau" type="button">Nouveau testeur : tout effacer</button>
+    </div>
   </div>
 </section>
 

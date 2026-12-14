@@ -1,6 +1,6 @@
 // SILLAGE - les commandes : deux pouces sur téléphone, clavier sur ordinateur.
-// Pouce gauche : joystick flottant (diriger). Pouce droit : touche = battement, maintien = glisse,
-// balayage horizontal = vrille, balayage vers le bas maintenu = frein.
+// Trois gestes, pas plus. Pouce gauche : joystick flottant (diriger).
+// Pouce droit : une touche = battement, un balayage de côté = vrille.
 import { clamp01, moveTowards, commandesVides } from './nage.js';
 
 const RAYON = 70;          // rayon du joystick, en pixels d'écran
@@ -24,9 +24,6 @@ export class Commandes {
     this.droite = null;      // { id, x0, y0, t0, dx, dy, etat }
     this.battement = false; this.battementAge = 0; this.battementHeure = 0;
     this.vrille = 0;
-    this.glisseTactile = false; this.freinTactile = false;
-    this.glisseClavier = false; this.freinClavier = false;
-    this.debutEspace = 0;
     this.surAction = null;   // prévenu à chaque geste, pour réveiller le son par exemple
 
     zone.addEventListener('pointerdown', (e) => this.appui(e));
@@ -36,7 +33,7 @@ export class Commandes {
     zone.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => this.toucheBas(e));
     window.addEventListener('keyup', (e) => { this.touches.delete(e.code); });
-    window.addEventListener('blur', () => { this.touches.clear(); this.gauche = null; this.droite = null; this.joystick.actif = false; this.tactile.x = this.tactile.y = 0; this.glisseTactile = this.freinTactile = false; });
+    window.addEventListener('blur', () => { this.touches.clear(); this.gauche = null; this.droite = null; this.joystick.actif = false; this.tactile.x = this.tactile.y = 0; });
   }
 
   // ------------------------------------------------------------------ doigts
@@ -88,7 +85,6 @@ export class Commandes {
     } else if (this.droite && e.pointerId === this.droite.id) {
       this.majDroite(true);
       this.droite = null;
-      this.glisseTactile = this.freinTactile = false;
     }
   }
 
@@ -100,15 +96,11 @@ export class Commandes {
       if (Math.abs(d.dx) > BALAYAGE && Math.abs(d.dx) > Math.abs(d.dy)) {
         this.vrille = d.dx > 0 ? 1 : -1;
         d.etat = 'vrille';
-      } else if (d.dy > BALAYAGE && Math.abs(d.dy) > Math.abs(d.dx)) {
-        d.etat = 'frein';
       } else if (fini || (ecoule >= CONFIRME && Math.hypot(d.dx, d.dy) < TOLERANCE) || ecoule >= TEMPS_BALAYAGE) {
         this.poserBattement(ecoule);
-        d.etat = 'maintien';
+        d.etat = 'battu';
       }
     }
-    this.glisseTactile = d.etat === 'maintien' && !fini;
-    this.freinTactile = d.etat === 'frein' && !fini;
   }
 
   poserBattement(age) {
@@ -123,7 +115,7 @@ export class Commandes {
     if (e.repeat) return;
     if (this.surAction) this.surAction();
     this.touches.add(e.code);
-    if (e.code === 'Space') { this.poserBattement(0); this.debutEspace = maintenant(); }
+    if (e.code === 'Space') this.poserBattement(0);
     if (e.code === 'KeyQ' || e.code === 'KeyA') this.vrille = -1;
     if (e.code === 'KeyE') this.vrille = 1;
   }
@@ -135,8 +127,6 @@ export class Commandes {
     const cy = (t.has('ArrowUp') ? 1 : 0) - (t.has('ArrowDown') ? 1 : 0);
     this.clavier.x = moveTowards(this.clavier.x, cx, 7 * dt);
     this.clavier.y = moveTowards(this.clavier.y, cy, 7 * dt);
-    this.glisseClavier = t.has('Space') && maintenant() - this.debutEspace > 0.12;
-    this.freinClavier = t.has('ShiftLeft') || t.has('ShiftRight');
     this.majDroite(false);
   }
 
@@ -148,9 +138,7 @@ export class Commandes {
     c.sy = tactile ? this.tactile.y : this.clavier.y;
     c.kick = this.battement;
     c.kickAge = this.battement ? this.battementAge + (maintenant() - this.battementHeure) : 0;
-    c.glide = this.glisseTactile || this.glisseClavier;
     c.spin = this.vrille;
-    c.brake = this.freinTactile || this.freinClavier;
     this.battement = false;
     this.vrille = 0;
     return c;
