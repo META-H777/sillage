@@ -38,6 +38,7 @@
   #alerte { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(190, 20, 30, 0.9) 100%); }
 
   /* Infos de course */
+  #hud[data-fin="1"] > * { visibility: hidden; } /* à l'arrivée, l'image appartient à Nao et au résultat */
   #hud { position: absolute; inset: 0; pointer-events: none; text-shadow: 0 2px 6px rgba(4, 35, 63, 0.75); font-variant-numeric: tabular-nums; }
   .coin { position: absolute; top: calc(var(--haut) + 10px); display: flex; flex-direction: column; gap: 2px; }
   .coin.g { left: calc(var(--gauche) + 16px); align-items: flex-start; }
@@ -113,9 +114,12 @@
   /* Écrans d'accueil et d'arrivée */
   .ecran { position: absolute; inset: 0; display: flex; align-items: center; padding: calc(var(--haut) + 16px) calc(var(--droite) + 16px) calc(var(--bas) + 16px) calc(var(--gauche) + 16px); overflow: auto; }
   #accueil { justify-content: flex-start; background: linear-gradient(90deg, rgba(4, 35, 63, 0.78) 0%, rgba(4, 35, 63, 0.45) 46%, rgba(4, 35, 63, 0) 78%); }
-  #arrivee { justify-content: center; background: rgba(4, 35, 63, 0.72); text-align: center; }
+  /* Arrivée : le résultat à droite, Nao de face à gauche (en portrait : résultat en bas, Nao en haut). */
+  #arrivee { justify-content: flex-end; text-align: center; background: linear-gradient(270deg, rgba(4, 35, 63, 0.9) 0%, rgba(4, 35, 63, 0.74) 42%, rgba(4, 35, 63, 0) 74%); }
+  @media (max-aspect-ratio: 6/5) { #arrivee { justify-content: center; align-items: flex-end; background: linear-gradient(0deg, rgba(4, 35, 63, 0.92) 0%, rgba(4, 35, 63, 0.78) 50%, rgba(4, 35, 63, 0) 80%); } }
   .carte { display: flex; flex-direction: column; gap: clamp(8px, 2.2vmin, 18px); max-width: min(520px, 100%); margin: auto 0; }
-  #arrivee .carte { align-items: center; margin: auto; }
+  #arrivee .carte { align-items: center; margin: auto 0; width: min(520px, 54%); gap: clamp(6px, 1.8vmin, 16px); }
+  @media (max-aspect-ratio: 6/5) { #arrivee .carte { margin: 0 auto; width: auto; } }
   h1 { margin: 0; font-size: clamp(44px, 15vmin, 112px); line-height: 0.95; letter-spacing: 0.04em; font-weight: 700; color: var(--ecume); text-shadow: 0 4px 0 rgba(4, 35, 63, 0.55); }
   h1 span { color: var(--or); }
   h2 { margin: 0; font-size: clamp(30px, 9vmin, 72px); line-height: 1; font-weight: 700; color: var(--or); text-wrap: balance; }

@@ -192,7 +192,7 @@ class Partie {
     this.fantomeRecord = null;
     try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
     this.avant = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    this.cam = { yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
+    this.cam = { face: 0, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
     this.visuel = { roulis: 0, phase: 0, amplitude: 0, inclinaison: 0 };
     this.message = { jusqua: 0 }; this.qualite = { jusqua: 0 }; this.passage = { jusqua: 0 };
     this.acc = 0; this.dernier = 0; this.horloge = 0;
@@ -378,6 +378,8 @@ class Partie {
     this.chaineMax = 0; this.chainePrec = 0; this.anneauxPasses = 0; this.battementPrec = -10;
     this.commandes.vider();
     this.cam.pret = false;
+    this.cam.face = 0;
+    el.hud.dataset.fin = '0';
     el.arrivee.hidden = true;
     this.message.jusqua = 0;
     this.sons.intensite(0);
@@ -469,8 +471,10 @@ class Partie {
       if (this.tics % 6 === 0 && !this.demo) this.enregistrement.push([+m.pos.x.toFixed(2), +m.pos.y.toFixed(2), +m.pos.z.toFixed(2), Math.round(m.yaw), Math.round(m.pitch), Math.round(this.visuel.roulis)]);
       return;
     }
-    // Après l'arrivée : le dauphin glisse sur son élan, sans commandes.
-    const c = commandesVides(); c.glide = true;
+    // Après l'arrivée : tour d'honneur. Nao suit la piste tout seul, sans battre, pendant que la caméra le montre de face.
+    m.breath = m.T.breathCapacity; // la course est finie : plus besoin de remonter respirer
+    const c = this.pilote.lire();
+    c.kick = false; c.spin = 0;
     m.pas(c, DT);
     this.securiteFond();
   }
@@ -559,6 +563,7 @@ class Partie {
     this.rangerCarnet();
     this.afficherPalmares();
     el.arrivee.hidden = false;
+    el.hud.dataset.fin = '1';
     el.rejouer.focus({ preventScroll: true });
   }
 
@@ -684,11 +689,43 @@ class Partie {
     let px = amortir(cam.position.x, d.x, c.px, 0.15, dt), py = amortir(cam.position.y, d.y, c.py, 0.15, dt), pz = amortir(cam.position.z, d.z, c.pz, 0.15, dt);
     if (m.airborne) py = Math.max(py, 0.3);
     else if (fy < -0.35) py = Math.min(py, -0.2);
+    let vx = fx + d.fx * 2.5, vy = fy + d.fy * 2.5 + 0.35, vz = fz + d.fz * 2.5, champ = c.fov, roulisCam = c.roll;
+
+    // Plan de présentation : de trois quarts face, pour voir le regard de Nao.
+    // Au décompte la caméra part de face et tourne se placer derrière lui ; à l'arrivée elle refait le chemin inverse.
+    let face = 0;
+    if (!this.demo && this.etat === 'decompte') { const u = invLerp(0.1, 0.86, 1 - this.decompte / DECOMPTE); face = 1 - u * u * (3 - 2 * u); }
+    else if (!this.demo && this.etat === 'arrivee') { c.face = Math.min(1, c.face + dt / 1.7); face = c.face * c.face * (3 - 2 * c.face); }
+    if (face > 0) {
+      const an = (m.yaw - face * 146) * DEG, dist = lerp(c.dist, 3.0, face);
+      let ox = fx + Math.sin(an) * dist, oy = fy + lerp(HAUTEUR, 0.38, face), oz = fz - Math.cos(an) * dist;
+      if (fy < -0.35) oy = Math.min(oy, -0.2);
+      // Même garde-fou que la caméra de poursuite : on ne traverse pas le décor.
+      const ux = ox - fx, uy = oy - fy, uz = oz - fz, ul = Math.hypot(ux, uy, uz);
+      for (let i = 1; i <= 8; i++) {
+        const t = ul * i / 8;
+        if (distance(fx + ux / ul * t, fy + uy / ul * t, fz + uz / ul * t) < 0.3) { const k = Math.max(1.3, ul * (i - 1) / 8) / ul; ox = fx + ux * k; oy = fy + uy * k; oz = fz + uz * k; break; }
+      }
+      const k = Math.min(1, face * 4); // raccord en douceur avec la caméra de poursuite
+      if (k >= 1) c.px.v = c.py.v = c.pz.v = 0; // la poursuite repartira sans à-coup
+      px = lerp(px, ox, k); py = lerp(py, oy, k); pz = lerp(pz, oz, k);
+      // Au décompte on vise un peu au-dessus de lui : le chiffre s'affiche au-dessus de sa tête, pas dessus.
+      vx = lerp(vx, fx, face); vy = lerp(vy, fy + (this.etat === 'decompte' ? 0.42 : 0.1), face); vz = lerp(vz, fz, face);
+      champ = lerp(champ, 40, face);
+      roulisCam *= 1 - face;
+    }
+    // À l'arrivée, Nao se range sur le côté de l'image pour laisser la place au résultat.
+    const decale = this.etat === 'arrivee' && !this.demo ? face : 0;
+    if (decale > 0) {
+      const H = 1000, W = H * this.rendu.aspect, paysage = this.rendu.aspect >= 1.2;
+      cam.setViewOffset(W, H, paysage ? W * 0.21 * decale : 0, paysage ? 0 : H * 0.2 * decale, W, H);
+    } else if (cam.view && cam.view.enabled) cam.clearViewOffset();
+
     cam.position.set(px, py, pz);
     cam.up.set(0, 1, 0);
-    cam.lookAt(fx + d.fx * 2.5, fy + d.fy * 2.5 + 0.35, fz + d.fz * 2.5);
-    cam.rotateZ(c.roll * DEG);
-    this.rendu.regleChamp(c.fov);
+    cam.lookAt(vx, vy, vz);
+    cam.rotateZ(roulisCam * DEG);
+    this.rendu.regleChamp(champ);
   }
 
   infos(dt) {
