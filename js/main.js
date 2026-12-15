@@ -217,6 +217,17 @@ function amortir(actuel, cible, vit, temps, dt) {
 const amortirAngle = (a, cible, vit, temps, dt) => amortir(a, a + deltaAngle(a, cible), vit, temps, dt);
 
 // ------------------------------------------------------------------ partie
+// Les plans de présentation. tour : angle autour de Nao (0 dans son dos, 180 face à lui) ; recul et haut : distance et hauteur
+// de la caméra ; vise : ce qu'elle regarde (0 Nao, 1 le récif devant lui) ; champ : ouverture ; balance : va-et-vient dans les menus.
+const PLANS = {
+  titre:    { tour: 24, recul: 3.9, haut: 1.25, vise: 0.6, champ: 56, balance: 10 },
+  lagon:    { tour: 26, recul: 3.8, haut: 1.2, vise: 0.6, champ: 56, balance: 10 },
+  robes:    { tour: 118, recul: 4.0, haut: 0.7, vise: 0, champ: 44, balance: 9 },
+  sillages: { tour: 24, recul: 4.4, haut: 1.0, vise: 0, champ: 44, balance: 9 },
+  depart:   { tour: 24, recul: 4.2, haut: 1.3, vise: 0.6, champ: 58, balance: 0 },
+  arrivee:  { tour: 32, recul: 4.4, haut: 1.4, vise: 0.5, champ: 58, balance: 0 },
+};
+
 class Partie {
   constructor() {
     this.piste = new Piste();
@@ -233,7 +244,7 @@ class Partie {
     this.fantomeRecord = null;
     try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
     this.avant = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    this.cam = { face: 0, ox: 0, oy: 0, tour: 152, recul: 3.0, haut: 0.5, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
+    this.cam = { face: 0, ox: 0, oy: 0, tour: 24, recul: 3.9, haut: 1.25, vise: 0.6, champ: 56, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
     this.visuel = { roulis: 0, phase: 0, amplitude: 0, inclinaison: 0 };
     this.mine = { rx: 0, ry: 0, attention: 0, clin: 0, prochainClin: 2, double: false, joie: 0, fronce: 0, penche: 0 };
     this.message = { jusqua: 0 }; this.qualite = { jusqua: 0 }; this.passage = { jusqua: 0 };
@@ -992,7 +1003,7 @@ class Partie {
     if (r.nao) {
       // Dans les menus, il penche un peu la tête d'un côté puis de l'autre, comme quelqu'un qui écoute.
       const mi = this.mine;
-      mi.penche += ((this.demo ? 7 * Math.sin(this.horloge * 0.55) : 0) - mi.penche) * (1 - Math.exp(-4 * dt));
+      mi.penche += ((this.demo ? 5 * Math.sin(this.horloge * 0.55) : 0) - mi.penche) * (1 - Math.exp(-4 * dt));
       poser(r.nao, x, y, z, yaw, pitch, v.roulis + tourFete + mi.penche);
       this.jouerVisage(dt);
       r.matNao.uniforms.uBendAmp.value = v.amplitude;
@@ -1128,23 +1139,22 @@ class Partie {
     else if (fy < -0.35) py = Math.min(py, -0.2);
     let vx = fx + d.fx * 2.5, vy = fy + d.fy * 2.5 + 0.35, vz = fz + d.fz * 2.5, champ = c.fov, roulisCam = c.roll;
 
-    // Plan de présentation : de trois quarts face, pour voir le regard de Nao.
-    // Au décompte la caméra part de face et tourne se placer derrière lui ; à l'arrivée elle refait le chemin inverse.
+    // Plans de présentation : une vue à la troisième personne. La caméra se tient derrière Nao, plus loin et plus haut
+    // qu'en course, et regarde devant lui : c'est le récif qu'on montre, avec lui dedans. Au décompte elle vient se ranger
+    // dans son dos ; à l'arrivée elle s'écarte de nouveau. Seul le Garage le montre en entier de trois quarts, pour voir sa robe.
     let face = 0;
-    if (this.demo) face = 1; // menus : Nao de face, la caméra se balance doucement autour de lui
+    if (this.demo) face = 1;
     else if (this.etat === 'decompte') { const u = invLerp(0.1, 0.86, 1 - this.decompte / DECOMPTE); face = 1 - u * u * (3 - 2 * u); }
     else if (!this.demo && this.etat === 'arrivee') { c.face = Math.min(1, c.face + dt / 1.7); face = c.face * c.face * (3 - 2 * c.face); }
-    // Dans les menus la caméra a ses habitudes : de trois quarts face au Lagon, plus près au Garage,
-    // et de trois quarts dos devant le rayon des sillages, pour voir ce qui sort de la queue.
     const auGarage = this.ecran === 'garage', rayonSillage = auGarage && this.rayon === 'sillage';
-    if (this.demo) {
-      const vite = 1 - Math.exp(-2.6 * dt);
-      c.tour += ((rayonSillage ? 24 : 152) - c.tour) * vite;
-      c.recul += ((rayonSillage ? 4.4 : auGarage ? 2.6 : 3.0) - c.recul) * vite;
-      c.haut += ((rayonSillage ? 1.0 : 0.5) - c.haut) * vite;
-    } else { c.tour = 152; c.recul = 3.0; c.haut = 0.5; }
+    const plan = rayonSillage ? PLANS.sillages : auGarage ? PLANS.robes : this.ecran === 'titre' ? PLANS.titre
+      : this.demo ? PLANS.lagon : this.etat === 'arrivee' ? PLANS.arrivee : PLANS.depart;
+    const vite = this.demo ? 1 - Math.exp(-2.6 * dt) : 1;
+    c.tour += (plan.tour - c.tour) * vite; c.recul += (plan.recul - c.recul) * vite; c.haut += (plan.haut - c.haut) * vite;
+    c.vise += (plan.vise - c.vise) * vite; c.champ += (plan.champ - c.champ) * vite;
     if (face > 0) {
-      const an = (c.yaw - face * (this.demo ? c.tour + (auGarage ? 9 : 13) * Math.sin(this.horloge * 0.21) : 152)) * DEG, dist = lerp(c.dist, this.demo ? c.recul : 2.8, face);
+      const balance = this.demo ? plan.balance * Math.sin(this.horloge * 0.21) : 0; // dans les menus, elle se balance doucement
+      const an = (c.yaw - face * (c.tour + balance)) * DEG, dist = lerp(c.dist, c.recul, face);
       let ox = fx + Math.sin(an) * dist, oy = fy + lerp(HAUTEUR, c.haut, face), oz = fz - Math.cos(an) * dist;
       if (fy < -0.35) oy = Math.min(oy, -0.2);
       // Même garde-fou que la caméra de poursuite : on ne traverse pas le décor.
@@ -1156,16 +1166,17 @@ class Partie {
       const k = Math.min(1, face * 4); // raccord en douceur avec la caméra de poursuite
       if (k >= 1) c.px.v = c.py.v = c.pz.v = 0; // la poursuite repartira sans à-coup
       px = lerp(px, ox, k); py = lerp(py, oy, k); pz = lerp(pz, oz, k);
-      // Au décompte on vise un peu au-dessus de lui : le chiffre s'affiche au-dessus de sa tête, pas dessus.
-      vx = lerp(vx, fx, face); vy = lerp(vy, fy + (this.etat === 'decompte' ? 0.42 : 0.1), face); vz = lerp(vz, fz, face);
-      champ = lerp(champ, 40, face);
+      // « vise » dit ce qu'on regarde : 0, Nao lui-même ; 1, le récif devant lui, comme en course.
+      const vers = face * (1 - c.vise);
+      vx = lerp(vx, fx, vers); vy = lerp(vy, fy + 0.1, vers); vz = lerp(vz, fz, vers);
+      champ = lerp(champ, c.champ, face);
       roulisCam *= 1 - face;
     }
     // Nao se range dans l'image pour laisser la place à ce qui est affiché : résultat à l'arrivée, logo du titre, carte du Lagon.
     const paysage = this.rendu.aspect >= 1.2;
     let ox = 0, oy = 0;
-    if (this.ecran === 'titre') oy = paysage ? -0.13 : -0.04;
-    else if (this.ecran === 'lagon') { ox = paysage ? 0.13 : 0; oy = paysage ? 0.05 : 0.17; }
+    if (this.ecran === 'titre') oy = paysage ? 0.03 : 0;
+    else if (this.ecran === 'lagon') { ox = paysage ? 0.07 : 0; oy = paysage ? 0.10 : 0.17; }
     else if (auGarage) { ox = paysage ? 0.2 : 0; oy = paysage ? 0.04 : 0.2; }
     else if (this.etat === 'arrivee') { ox = paysage ? 0.21 * face : 0; oy = paysage ? 0 : 0.2 * face; }
     const suit = this.demo ? 1 - Math.exp(-3 * dt) : 1;
