@@ -63,6 +63,15 @@
   #objectif { color: var(--or); }
   #chrono { font-size: clamp(26px, 6.6vmin, 52px); font-weight: 700; line-height: 1; }
   #passage { font-size: clamp(14px, 3.4vmin, 26px); color: var(--or); opacity: 0; transition: opacity 0.3s; }
+  /* Les trois tours en une barre : le remplissage est Nao, le point bleu est le fantôme du record. */
+  #barre-tours { position: relative; display: flex; gap: 4px; width: clamp(150px, 30vw, 250px); height: 7px; margin-top: 6px; }
+  #barre-tours i { flex: 1; border-radius: 4px; background: rgba(4, 35, 63, 0.55); box-shadow: inset 0 0 0 1px rgba(170, 243, 255, 0.5); overflow: hidden; }
+  #barre-tours i b { display: block; height: 100%; background: linear-gradient(90deg, var(--lagon), var(--ecume)); transform: scaleX(0); transform-origin: left; }
+  #barre-fantome { position: absolute; top: 50%; left: 0; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; background: #7cecff; border: 2px solid var(--encre); box-shadow: 0 0 8px #7cecff; }
+  /* L'écart avec le fantôme, en direct : vert d'eau quand on est devant, corail quand on est derrière. */
+  #ecart { min-height: 1.2em; margin-top: 3px; font-size: clamp(15px, 3.8vmin, 26px); font-weight: 700; opacity: 0; transition: opacity 0.3s; }
+  #ecart[data-sens="avance"] { color: #7dffc3; opacity: 1; }
+  #ecart[data-sens="retard"] { color: var(--corail); opacity: 1; }
   .boutons { display: flex; gap: 8px; margin-top: 6px; pointer-events: auto; }
   .petit { font: 600 clamp(13px, 2.8vmin, 16px) var(--police); color: var(--ecume); background: linear-gradient(180deg, var(--verre-haut), var(--verre-bas)); border: 1.5px solid var(--verre-bord); border-radius: 999px; padding: 8px 16px; min-height: 44px; cursor: pointer;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 10px rgba(4, 35, 63, 0.35); text-shadow: 0 1px 3px rgba(4, 35, 63, 0.55); }
@@ -110,6 +119,9 @@
   #lecon { position: absolute; left: 50%; top: calc(var(--haut) + 12px); transform: translateX(-50%); width: min(640px, 100vw - 400px); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
   @media (max-aspect-ratio: 6/5) { #lecon { width: 92vw; top: calc(var(--haut) + 64px); } } /* écran étroit : la consigne passe sous les boutons */
   #hud .petit { min-height: 40px; padding: 6px 13px; } /* en course, les boutons se font petits */
+  #pause-bouton { width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; }
+  #pause-bouton svg { width: 16px; height: 16px; fill: currentColor; }
+  #pause { z-index: 3; }
   #lecon-etape { font-size: clamp(11px, 2.6vmin, 16px); letter-spacing: 0.08em; text-transform: uppercase; color: var(--lagon); }
   #lecon-texte { font-size: clamp(18px, 5.2vmin, 34px); font-weight: 700; line-height: 1.15; text-wrap: balance; background: var(--voile); padding: 6px 18px; border-radius: 18px; text-shadow: none; }
   #lecon-pas { font-size: clamp(18px, 5vmin, 30px); letter-spacing: 0.3em; color: var(--or); line-height: 1; }
@@ -222,10 +234,18 @@
   .voile h2 { font-size: clamp(22px, 6vmin, 34px); color: var(--ecume); }
   .voile p { margin: 0; font-size: clamp(14px, 3.2vmin, 18px); font-weight: 500; line-height: 1.4; }
   .voile .petit { width: 100%; }
+  .voile .gros { align-self: stretch; }
   /* Arrivée : le résultat à droite, Nao de face à gauche (en portrait : résultat en bas, Nao en haut). */
   #arrivee { justify-content: flex-end; text-align: center; background: linear-gradient(270deg, rgba(4, 35, 63, 0.9) 0%, rgba(4, 35, 63, 0.74) 42%, rgba(4, 35, 63, 0) 74%); }
   @media (max-aspect-ratio: 6/5) { #arrivee { justify-content: center; align-items: flex-end; background: linear-gradient(0deg, rgba(4, 35, 63, 0.92) 0%, rgba(4, 35, 63, 0.78) 50%, rgba(4, 35, 63, 0) 80%); } }
   .carte { display: flex; flex-direction: column; gap: clamp(8px, 2.2vmin, 18px); max-width: min(520px, 100%); margin: auto 0; }
+  /* Séquence de fin : chaque ligne du résultat arrive à son tour (le jeu pose la classe « vu ») ; un toucher montre tout. */
+  #arrivee { animation: voile-fin 0.7s ease-out both; }
+  @keyframes voile-fin { from { opacity: 0; } }
+  #arrivee .carte > * { opacity: 0; transform: translateY(12px) scale(0.96); transition: opacity 0.25s ease-out, transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1); pointer-events: none; }
+  #arrivee .carte > .vu { opacity: 1; transform: none; pointer-events: auto; }
+  .medaille.tampon { animation: tampon 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); }
+  @keyframes tampon { from { transform: scale(1.8) rotate(-14deg); opacity: 0.2; } }
   #arrivee .carte { align-items: center; margin: auto 0; width: min(520px, 54%); gap: clamp(4px, 1.3vmin, 14px); }
   @media (max-aspect-ratio: 6/5) { #arrivee .carte { margin: 0 auto; width: auto; } }
   h2 { margin: 0; font-size: clamp(30px, 9vmin, 72px); line-height: 1; font-weight: 700; color: var(--or); text-wrap: balance; }
@@ -248,7 +268,7 @@
   #carnet .petit { width: auto; }
   #carnet-texte { margin: 0; font: 500 clamp(12px, 2.8vmin, 16px)/1.6 var(--police); white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
   #arrivee-detail { margin: 0; font-size: clamp(13px, 3.1vmin, 22px); font-weight: 500; white-space: pre-line; line-height: 1.5; font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible, .logo span, .appel, .bourse.saute { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible, .logo span, .appel, .bourse.saute, #arrivee, .medaille.tampon { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -265,13 +285,12 @@
 
 <div id="hud" hidden>
   <div class="coin g"><div id="tour">TOUR 1/3</div><div id="record">Record  -:--.--</div><div id="objectif"></div></div>
-  <div class="coin c"><div id="chrono">0:00.00</div><div id="passage"></div></div>
+  <div class="coin c"><div id="chrono">0:00.00</div><div id="barre-tours" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i><span id="barre-fantome" hidden></span></div><div id="ecart" role="status"></div><div id="passage"></div></div>
   <div class="coin d">
     <div id="vitesse">0,0 m/s</div>
     <div class="boutons">
       <button class="petit" id="passer" type="button">Passer</button>
-      <button class="petit" id="recommencer" type="button">Recommencer</button>
-      <button class="petit" id="son" type="button" aria-pressed="true">Son : oui</button>
+      <button class="petit" id="pause-bouton" type="button" aria-label="Pause"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.500" y="2" width="4" height="12" rx="1.200"/><rect x="9.500" y="2" width="4" height="12" rx="1.200"/></svg></button>
     </div>
   </div>
   <div id="lecon" hidden><div id="lecon-etape"></div><div id="lecon-texte"></div><div id="lecon-pas"></div></div>
@@ -284,7 +303,7 @@
   <div id="joy-base" hidden></div>
   <div id="joy-pouce" hidden></div>
   <div id="aide">Flèches : diriger · Espace : battement en rythme
-A / E : vrille · R : recommencer · M : son</div>
+A / E : vrille · R : recommencer · P : pause · M : son</div>
 </div>
 
 <section id="titre" class="ecran" role="button" tabindex="0" aria-label="Sillage. Touche pour plonger.">
@@ -343,6 +362,16 @@ A / E : vrille · R : recommencer · M : son</div>
   </div>
 </section>
 
+<section id="pause" class="ecran voile" hidden>
+  <div class="carte verre">
+    <h2>Pause</h2>
+    <button class="gros" id="reprendre" type="button">Reprendre</button>
+    <button class="petit" id="recommencer" type="button">Recommencer la course</button>
+    <button class="petit" id="son" type="button" aria-pressed="true">Son : oui</button>
+    <button class="lien" id="pause-lagon" type="button">Retour au Lagon</button>
+  </div>
+</section>
+
 <section id="reglages" class="ecran voile" hidden>
   <div class="carte verre">
     <h2>Réglages</h2>
@@ -366,8 +395,8 @@ A / E : vrille · R : recommencer · M : son</div>
   <div class="carte">
     <h2 id="arrivee-titre">Arrivée</h2>
     <div id="arrivee-temps">0:00.00</div>
-    <p id="arrivee-gain" hidden><b><svg class="coq" viewBox="0 0 24 24" aria-hidden="true"><use href="#coquillage"/></svg><span id="gain-total">+0</span></b><span id="gain-detail"></span></p>
     <div id="podium"></div>
+    <p id="arrivee-gain" hidden><b><svg class="coq" viewBox="0 0 24 24" aria-hidden="true"><use href="#coquillage"/></svg><span id="gain-total">+0</span></b><span id="gain-detail"></span></p>
     <p id="arrivee-suite"></p>
     <p id="arrivee-detail"></p>
     <button class="gros" id="rejouer" type="button">Rejouer</button>

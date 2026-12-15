@@ -24,9 +24,9 @@ const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } c
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('garage')) {
+if (!document.getElementById('pause')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === 'garage'; sessionStorage.setItem('sillage.rechargee', 'garage'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'pause'; sessionStorage.setItem('sillage.rechargee', 'pause'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -43,6 +43,8 @@ const el = {
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
   garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
   garageAction: $('garage-action'), arriveeGain: $('arrivee-gain'), gainTotal: $('gain-total'), gainDetail: $('gain-detail'), versGarage: $('vers-garage'),
+  pause: $('pause'), pauseBouton: $('pause-bouton'), reprendre: $('reprendre'), pauseLagon: $('pause-lagon'),
+  barreTours: $('barre-tours'), barreFantome: $('barre-fantome'), ecart: $('ecart'),
   carnet: $('carnet'), carnetTexte: $('carnet-texte'), ouvrirCarnet: $('ouvrir-carnet'), ouvrirCarnet2: $('ouvrir-carnet-2'),
   carnetCopier: $('carnet-copier'), carnetNouveau: $('carnet-nouveau'), carnetFermer: $('carnet-fermer'),
 };
@@ -51,6 +53,12 @@ function formatTemps(s) {
   if (!(s > 0)) return '-:--.--';
   const m = Math.floor(s / 60), r = s - m * 60;
   return m + ':' + (r < 10 ? '0' : '') + r.toFixed(2);
+}
+
+/** Un écart au fantôme : « −0,42 » devant lui, « +1,10 » derrière. */
+function formatEcart(s) {
+  const v = Math.abs(s).toFixed(2).replace('.', ',');
+  return (v === '0,00' ? '±' : s < 0 ? '−' : '+') + v;
 }
 
 function memoire(cle, valeur) {
@@ -241,6 +249,9 @@ class Partie {
     this.choix = { robe: this.garage.porte.robe, sillage: this.garage.porte.sillage }; // ce qui est regardé dans la vitrine
     this.porterTenue();
     this.chaineMax = 0; this.anneauxPasses = 0; this.dernierCoeur = 0; this.battementPrec = -10;
+    this.enPause = false; this.reprise = 0;   // pause : la course est figée ; reprise : le « 3, 2, 1 » avant de repartir
+    this.trace = null;                        // l'avancée du fantôme image par image, pour l'écart en direct
+    this.fin = null; this.fete = null;        // séquence de fin : le résultat arrive ligne par ligne, Nao fête
     this.brancher();
     this.recommencer();
   }
@@ -331,8 +342,16 @@ class Partie {
     el.recommencer.addEventListener('click', () => {
       if (this.demo || this.ecole) return;
       if (this.etat === 'course') this.noter((c) => { c.relances++; });
+      this.fondu();
       this.recommencer();
     });
+    if (el.pause) {
+      el.pauseBouton.addEventListener('click', () => this.pauser());
+      el.reprendre.addEventListener('click', () => this.reprendre());
+      el.pauseLagon.addEventListener('click', () => this.montrerLagon());
+    }
+    // Séquence de fin : un toucher n'importe où montre tout le résultat d'un coup.
+    el.arrivee.addEventListener('pointerdown', () => this.passerFin());
     el.passer.addEventListener('click', () => { if (this.ecole) this.finirEcole('passé'); });
     el.son.addEventListener('click', () => this.basculerSon());
     this.rendu.halo.voulu = memoire(CLE_HALO) !== '0';
@@ -362,14 +381,23 @@ class Partie {
       if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
       const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden;
-      if (e.code === 'Escape') { if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = true; else if (this.ecran === 'garage') this.fermerGarage(); else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon(); }
+      if (e.code === 'KeyP' && !panneau) { if (this.enPause) this.reprendre(); else this.pauser(); return; }
+      if (this.fin && !this.fin.fini && e.code !== 'Enter') this.passerFin();
+      if (e.code === 'Escape') {
+        if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = true;
+        else if (this.ecran === 'garage') this.fermerGarage();
+        else if (this.enPause) this.reprendre();
+        else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon();
+        else this.pauser();
+      }
       else if (panneau || (e.target.closest && e.target.closest('button'))) return; // le bouton qui a le focus s'occupe de la touche
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'titre') { e.preventDefault(); this.plonger(); }
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'lagon') this.lancer();
       else if (e.code === 'Enter' && this.etat === 'arrivee') this.recommencer();
     });
     window.addEventListener('resize', () => this.rendu.redimensionner());
-    document.addEventListener('visibilitychange', () => { this.dernier = 0; this.sons.veille(document.hidden); if (document.hidden) this.rangerCarnet(); });
+    // Le téléphone passe à autre chose (appel, notification, autre appli) : la course se met en pause toute seule.
+    document.addEventListener('visibilitychange', () => { this.dernier = 0; this.sons.veille(document.hidden); if (document.hidden) { this.rangerCarnet(); this.pauser(); } });
     this.afficherSon();
     this.afficherPalmares();
   }
@@ -533,6 +561,28 @@ class Partie {
     else this.lancer();
   }
 
+  // ------------------------------------------------------------------ pause
+  /** Fige la course (pas le menu, ni l'arrivée). Recommencer, le son et le retour au Lagon sont rangés ici. */
+  pauser() {
+    if (!el.pause || this.demo || this.enPause || this.etat === 'arrivee') return;
+    this.enPause = true;
+    this.reprise = 0;
+    this.sons.guide(0);
+    el.recommencer.hidden = !!this.ecole; // pendant l'apprentissage, il n'y a pas de course à recommencer
+    el.pause.hidden = false;
+    el.reprendre.focus({ preventScroll: true });
+  }
+
+  /** La course repart après un court « 3, 2, 1 », le temps de reposer les pouces. */
+  reprendre() {
+    if (!this.enPause) return;
+    this.enPause = false;
+    el.pause.hidden = true;
+    this.commandes.vider();
+    this.reprise = this.etat === 'decompte' ? 0 : 1.5;
+    this.dernierRepris = 0;
+  }
+
   /** Retour au Lagon, l'accueil du jeu : Nao reprend sa promenade. */
   montrerLagon() {
     this.fondu();
@@ -577,6 +627,11 @@ class Partie {
     this.commandes.vider();
     this.cam.pret = false;
     this.cam.face = 0;
+    this.enPause = false; this.reprise = 0;
+    if (el.pause) el.pause.hidden = true;
+    this.fin = null; this.fete = null;
+    this.ecartVu = null; this.ecartProchain = 0;
+    this.tracerFantome();
     el.hud.dataset.fin = '0';
     el.arrivee.hidden = true;
     this.message.jusqua = 0;
@@ -707,7 +762,8 @@ class Partie {
       this.debutTour = this.temps;
       this.tempsTours.push(t);
       if (this.demo) return; // la promenade des menus ne s'arrête pas
-      el.passage.textContent = 'Tour ' + faits + '   ' + formatTemps(t);
+      const ec = faits < TOURS ? this.ecartFantome() : null;
+      el.passage.textContent = 'Tour ' + faits + '   ' + formatTemps(t) + (ec === null ? '' : '   ' + formatEcart(ec));
       this.passage.jusqua = this.horloge + 3;
       this.sons.tour();
       if (faits >= TOURS) { this.finir(); return; }
@@ -748,16 +804,23 @@ class Partie {
     if (gain) this.garage.gagner(gain.total);
     if (el.arriveeGain) {
       el.arriveeGain.hidden = !gain;
-      if (gain) { el.gainTotal.textContent = '+' + gain.total; el.gainDetail.textContent = gain.lignes.map((l) => l[0] + ' ' + l[1]).join(' · '); }
+      if (gain) { this.ecrire(el.gainTotal, '+0'); 
+        // Sur la carte, les primes de médailles tiennent en une seule entrée : la ligne reste courte.
+        const primes = gain.lignes.filter((l) => ['Bronze', 'Argent', 'Or'].includes(l[0]));
+        const detail = gain.lignes.filter((l) => !primes.includes(l)).map((l) => l[0] + ' ' + l[1]);
+        if (primes.length) detail.push((primes.length > 1 ? 'Médailles ' : 'Médaille ') + primes.reduce((t, l) => t + l[1], 0));
+        el.gainDetail.textContent = detail.join(' · ');
+      }
       const offre = this.garage.aPortee();
       el.versGarage.hidden = !offre;
       if (offre) el.versGarage.textContent = 'Garage : ' + offre.article.nom + ' ›';
     }
     el.arriveeTitre.textContent = total > avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
-    el.arriveeTemps.textContent = formatTemps(this.temps);
-    el.podium.replaceChildren(...MEDAILLES.map((md, i) => {
+    this.ecrire(el.arriveeTemps, formatTemps(0.001));
+    // Le podium arrive vide ; la séquence de fin y frappe les médailles une par une.
+    el.podium.replaceChildren(...MEDAILLES.map((md) => {
       const d = document.createElement('div');
-      d.className = 'medaille ' + md.nom + (i < total ? ' gagnee' : '');
+      d.className = 'medaille ' + md.nom;
       const nom = document.createElement('b'); nom.textContent = md.titre;
       const t = document.createElement('span'); t.textContent = formatTemps(md.temps);
       d.append(nom, t);
@@ -779,6 +842,63 @@ class Partie {
     this.afficherPalmares();
     el.arrivee.hidden = false;
     el.hud.dataset.fin = '1';
+    // Séquence de fin : titre, temps qui défile, médailles frappées une à une, coquillages comptés, puis les boutons.
+    const lignes = [...el.arrivee.querySelectorAll('.carte > *')];
+    lignes.forEach((l) => l.classList.remove('vu'));
+    const tGain = 1.9 + 0.3 * total, tSuite = tGain + (gain ? 0.85 : 0.1);
+    this.fin = {
+      debut: this.horloge, total, gain: gain ? gain.total : 0, medaillesVues: 0, dernierTic: -1, fini: false,
+      // À quel instant chaque ligne de la carte apparaît (les lignes cachées, comme le gain du pilote automatique, ne comptent pas).
+      quand: new Map(lignes.map((l) => [l, l === el.arriveeTitre ? 0.35 : l === el.arriveeTemps ? 0.7 : l === el.podium ? 1.7 : l === el.arriveeGain ? tGain : (l === el.arriveeSuite || l === el.arriveeDetail) ? tSuite : tSuite + 0.3])),
+      tGain, duree: tSuite + 0.3,
+    };
+    // Nao fête : une vrille s'il y a une médaille de plus ou un record, et une gerbe d'étoiles ou de bulles.
+    this.fete = { debut: this.horloge + 0.45, vrille: total > avant || this.nouveauRecord, gerbe: false };
+    let sansAnimation = false;
+    try { sansAnimation = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { /* vieux navigateur */ }
+    if (sansAnimation) this.passerFin(true);
+  }
+
+  /** Fait avancer la séquence de fin, image après image. */
+  sequenceFin() {
+    const f = this.fin;
+    if (!f || f.fini) return;
+    const t = f.passe ? Infinity : this.horloge - f.debut;
+    for (const [ligne, quand] of f.quand) if (t >= quand && !ligne.classList.contains('vu')) ligne.classList.add('vu');
+    // Le temps défile de zéro jusqu'au temps final, en ralentissant sur la fin.
+    const u = clamp01((t - 0.7) / 0.8), doux = 1 - (1 - u) * (1 - u) * (1 - u);
+    this.ecrire(el.arriveeTemps, formatTemps(Math.max(0.001, this.temps * doux)));
+    // Les médailles gagnées sont frappées l'une après l'autre.
+    while (f.medaillesVues < f.total && t >= 1.9 + 0.3 * f.medaillesVues) {
+      const md = el.podium.children[f.medaillesVues];
+      if (md) md.classList.add('gagnee', 'tampon');
+      if (!f.passe) { this.sons.note([659, 784, 988][f.medaillesVues], 0.25, 0.1, 'triangle'); vibrer(18); }
+      f.medaillesVues++;
+    }
+    // Les coquillages se comptent, avec un petit tintement.
+    if (f.gain > 0 && el.gainTotal) {
+      const g = clamp01((t - f.tGain - 0.1) / 0.6), vu = Math.round(f.gain * g);
+      this.ecrire(el.gainTotal, '+' + vu);
+      const tic = Math.floor(g * 8);
+      if (g > 0 && g < 1 && tic !== f.dernierTic && !f.passe) { f.dernierTic = tic; this.sons.note(880 + tic * 60, 0.05, 0.04); }
+      if (g >= 1 && !f.bourse) { f.bourse = true; this.afficherBourse(true); }
+    }
+    if (t >= f.duree) {
+      f.fini = true;
+      if (!f.passe) el.rejouer.focus({ preventScroll: true });
+    }
+  }
+
+  /** Le joueur est pressé : tout le résultat s'affiche d'un coup. Le toucher qui a servi à passer ne doit pas appuyer sur un bouton. */
+  passerFin(sansAttendre) {
+    const f = this.fin;
+    if (!f || f.fini) return;
+    // La première seconde ne se passe pas : le pouce qui battait encore le rythme sur la ligne ne doit rien sauter.
+    if (!sansAttendre && this.horloge - f.debut < 1) return;
+    f.passe = true;
+    el.arrivee.style.pointerEvents = 'none';
+    setTimeout(() => { el.arrivee.style.pointerEvents = ''; }, 350);
+    this.sequenceFin();
     el.rejouer.focus({ preventScroll: true });
   }
 
@@ -816,8 +936,25 @@ class Partie {
     let amp = m.airborne ? 0.02 : (m.gliding || m.braking) ? 0.012 : 0.06;
     amp += 0.09 * Math.exp(-Math.max(0, depuis) * 5);
     v.amplitude += (amp - v.amplitude) * (1 - Math.exp(-12 * dt));
+    // À l'arrivée, Nao fête : une vrille s'il y a de quoi, et une gerbe autour de lui.
+    let tourFete = 0;
+    if (this.fete && this.etat === 'arrivee') {
+      const u = clamp01((this.horloge - this.fete.debut) / 0.8);
+      if (this.fete.vrille) tourFete = 360 * u * u * (3 - 2 * u);
+      if (u > 0 && !this.fete.gerbe) { this.fete.gerbe = true; r.gerbe(x, y, z, 26, 2.2, 0); }
+      // Pendant la vrille, des étoiles jaillissent autour de lui et l'accompagnent un instant.
+      if (this.fete.vrille && u > 0 && u < 1) {
+        const f = m.avant({}), elan = m.speed * 0.85;
+        this.fete.reste = (this.fete.reste || 0) + dt * 80;
+        while (this.fete.reste >= 1) {
+          this.fete.reste -= 1;
+          const a = Math.random() * 6.283, h = Math.random() * 2 - 1, k = Math.sqrt(1 - h * h), vit = 1 + Math.random() * 2.6;
+          r.emettre(x, y, z, Math.cos(a) * k * vit + f.x * elan, h * vit + f.y * elan, Math.sin(a) * k * vit + f.z * elan, 0.12 + Math.random() * 0.2, 0.8 + Math.random() * 1.0, 3);
+        }
+      }
+    }
     if (r.nao) {
-      poser(r.nao, x, y, z, yaw, pitch, v.roulis);
+      poser(r.nao, x, y, z, yaw, pitch, v.roulis + tourFete);
       r.matNao.uniforms.uBendAmp.value = v.amplitude;
       r.matNao.uniforms.uBendPhase.value = v.phase;
     }
@@ -844,10 +981,50 @@ class Partie {
     this.fantome();
     this.camera(dt, x, y, z);
     this.infos(dt);
+    this.sequenceFin();
     const sJoueur = this.piste.projeter(m.pos);
     let prochain = r.anneaux.findIndex((an) => an.s > sJoueur + 0.5);
     if (prochain < 0) prochain = 0;
     r.dessiner(dt, this.etat === 'arrivee' ? -1 : prochain);
+  }
+
+  /** Prépare l'écart en direct : pour chaque image du fantôme (une tous les dixièmes de seconde), les mètres parcourus depuis le départ. */
+  tracerFantome() {
+    const g = this.fantomeRecord;
+    if (!g || !g.images || g.images.length < 3) { this.trace = null; return; }
+    if (this.trace && this.trace.de === g) return;
+    const L = this.piste.longueur, n = g.images.length, m = new Float32Array(n), p = { x: 0, y: 0, z: 0 };
+    let avant = this.dernierS, somme = 0, haut = 0;
+    for (let i = 0; i < n; i++) {
+      p.x = g.images[i][0]; p.y = g.images[i][1]; p.z = g.images[i][2];
+      const s = this.piste.projeter(p);
+      let d = s - avant;
+      if (d > L / 2) d -= L;
+      if (d < -L / 2) d += L;
+      somme += d; avant = s;
+      haut = Math.max(haut, somme); // jamais en arrière : la recherche a besoin d'une suite qui monte
+      m[i] = haut;
+    }
+    this.trace = { de: g, metres: m };
+  }
+
+  /** Les mètres parcourus par le fantôme à l'instant t de sa course. */
+  metresFantome(t) {
+    const m = this.trace.metres, k = t / (DT * 6) - 1;
+    if (k <= 0) return m[0] * clamp01(k + 1);
+    const i = Math.min(m.length - 2, Math.floor(k));
+    return m[i] + (m[i + 1] - m[i]) * clamp01(k - i);
+  }
+
+  /** L'écart avec le fantôme, en secondes : négatif quand on est devant lui. Rien tant qu'il n'y a pas de record. */
+  ecartFantome() {
+    if (!this.trace || this.temps < 1) return null;
+    const m = this.trace.metres, n = m.length, ici = this.progres;
+    if (ici <= m[0] || ici >= m[n - 1]) return null;
+    let a = 0, b = n - 1;
+    while (b - a > 1) { const c = (a + b) >> 1; if (m[c] <= ici) a = c; else b = c; }
+    const tFantome = (a + 1 + (ici - m[a]) / Math.max(1e-4, m[b] - m[a])) * DT * 6;
+    return this.temps - tFantome;
   }
 
   fantome() {
@@ -976,6 +1153,7 @@ class Partie {
     this.lecon();
     this.ecrire(el.vitesse, m.vitesseMonde.toFixed(1).replace('.', ',') + ' m/s');
     el.passage.style.opacity = t < this.passage.jusqua ? 1 : 0;
+    this.avancement();
 
     if (this.etat === 'decompte') {
       const n = Math.ceil(this.decompte);
@@ -1026,6 +1204,28 @@ class Partie {
     }
   }
 
+  /** Barre des trois tours (Nao la remplit, le point bleu est le fantôme) et écart en direct sous le chrono. */
+  avancement() {
+    if (!el.barreTours) return;
+    const L = this.piste.longueur, enCourse = this.etat === 'course';
+    const fait = enCourse ? clamp(this.progres / L, 0, TOURS) : 0;
+    const cle = Math.round(fait * 400);
+    if (this.cache.barre !== cle) {
+      this.cache.barre = cle;
+      for (let i = 0; i < TOURS; i++) el.barreTours.children[i].firstChild.style.transform = 'scaleX(' + clamp01(fait - i).toFixed(3) + ')';
+    }
+    const suivi = enCourse && this.trace && this.temps < this.fantomeRecord.temps;
+    if (el.barreFantome.hidden !== !suivi) el.barreFantome.hidden = !suivi;
+    if (suivi) el.barreFantome.style.left = (clamp01(this.metresFantome(this.temps) / (L * TOURS)) * 100).toFixed(2) + '%';
+    // L'écart est rafraîchi cinq fois par seconde : assez pour le suivre, pas assez pour qu'il clignote.
+    if (this.horloge < this.ecartProchain) return;
+    this.ecartProchain = this.horloge + 0.2;
+    const ec = enCourse ? this.ecartFantome() : null;
+    const sens = ec === null ? '' : ec <= 0 ? 'avance' : 'retard';
+    if (el.ecart.dataset.sens !== sens) el.ecart.dataset.sens = sens;
+    if (ec !== null) this.ecrire(el.ecart, formatEcart(ec));
+  }
+
   /** Bandeau de l'apprentissage : une consigne à la fois, avec ses pastilles de progression. */
   lecon() {
     const e = this.ecole, etape = e ? e.etape : 0;
@@ -1048,15 +1248,7 @@ class Partie {
     if (!this.dernier || document.hidden) { this.dernier = s; return; }
     const dt = Math.min(0.1, s - this.dernier);
     this.dernier = s;
-    this.horloge += dt;
-    this.commandes.maj(dt);
-    this.sons.maj(dt);
-    if (!this.demo && !this.auto && this.etat !== 'arrivee') { this.carnet.jeu += dt; this.carnetSale = true; }
-    this.acc += dt;
-    let n = 0;
-    while (this.acc >= DT && n < 6) { this.pas(); this.acc -= DT; n++; }
-    if (n === 6) this.acc = 0;
-    this.image(dt, this.acc / DT);
+    this.avancer(dt);
 
     // Si l'appareil peine (moins de 35 images par seconde sur deux mesures de suite), on réduit la finesse de l'image.
     // Les images très espacées (onglet en arrière-plan) ne comptent pas.
@@ -1070,6 +1262,30 @@ class Partie {
         me.somme = 0; me.n = 0;
       }
     }
+  }
+
+  /** Fait vivre le jeu pendant dt secondes : la simulation à pas fixes, puis une image. En pause, tout attend. */
+  avancer(dt) {
+    this.sons.maj(dt);
+    if (this.enPause) { this.image(0, this.alpha ?? 1); return; }
+    this.horloge += dt;
+    if (this.reprise > 0) {
+      // Reprise après une pause : « 3, 2, 1 », puis la course repart exactement où elle s'était arrêtée.
+      const n = Math.ceil(this.reprise / 0.5);
+      if (n !== this.dernierRepris) { this.dernierRepris = n; this.dire(String(n), 'blanc', 0.55, 'grand'); this.sons.bip(false); }
+      this.reprise -= dt;
+      if (this.reprise <= 0) this.commandes.vider();
+      this.image(0, this.alpha ?? 1);
+      return;
+    }
+    this.commandes.maj(dt);
+    if (!this.demo && !this.auto && this.etat !== 'arrivee') { this.carnet.jeu += dt; this.carnetSale = true; }
+    this.acc += dt;
+    let n = 0;
+    while (this.acc >= DT && n < 6) { this.pas(); this.acc -= DT; n++; }
+    if (n === 6) this.acc = 0;
+    this.alpha = this.acc / DT;
+    this.image(dt, this.alpha);
   }
 
   async demarrer() {
