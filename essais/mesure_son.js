@@ -79,15 +79,20 @@ export async function mesurer() {
       somme += (x * x + y * y) / 2; gd += x * y; gg += x * x; dd += y * y;
     }
     const e = new Array(BANDES.length - 1).fill(0);
+    let milieuHaut = 0, cotesHaut = 0;
     for (let p = i0; p + N <= i1; p += N) {
-      const re = new Float64Array(N), im = new Float64Array(N);
-      for (let k = 0; k < N; k++) re[k] = (g[p + k] + d[p + k]) * 0.5 * (0.5 - 0.5 * Math.cos(2 * Math.PI * k / N));
-      tfr(re, im);
-      for (let k = 1; k < N / 2; k++) { const f = k * F / N, b = BANDES.findIndex((x, j) => j > 0 && f < x) - 1; e[b] += re[k] * re[k] + im[k] * im[k]; }
+      const re = new Float64Array(N), im = new Float64Array(N), rc = new Float64Array(N), ic = new Float64Array(N);
+      for (let k = 0; k < N; k++) { const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * k / N); re[k] = (g[p + k] + d[p + k]) * 0.5 * w; rc[k] = (g[p + k] - d[p + k]) * 0.5 * w; }
+      tfr(re, im); tfr(rc, ic);
+      for (let k = 1; k < N / 2; k++) {
+        const f = k * F / N, b = BANDES.findIndex((x, j) => j > 0 && f < x) - 1, m = re[k] * re[k] + im[k] * im[k];
+        e[b] += m;
+        if (f >= 400) { milieuHaut += m; cotesHaut += rc[k] * rc[k] + ic[k] * ic[k]; }
+      }
     }
     const tot = e.reduce((s, v) => s + v, 0) || 1, pc = e.map((v) => Math.round(v / tot * 100));
     return { passage: nom, 'crête dB': dB(crete), 'moyen dB': dB(Math.sqrt(somme / (i1 - i0))), 'saturés': satures,
-      'largeur stéréo': +(1 - gd / Math.sqrt(gg * dd || 1)).toFixed(2),
+      'largeur stéréo': +(1 - gd / Math.sqrt(gg * dd || 1)).toFixed(2), 'côtés > 400 Hz %': Math.round(100 * cotesHaut / (milieuHaut + cotesHaut || 1)),
       '< 120 Hz %': pc[0], '120-400 %': pc[1], '400-2k %': pc[2], '2k-6k %': pc[3], '> 6k %': pc[4] };
   });
   return lignes;

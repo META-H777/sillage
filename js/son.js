@@ -4,6 +4,10 @@
 // qui entrent avec l'intensité de la course (chaîne de battements parfaits, vitesse, dernier tour) :
 //   nappe (toujours) → basse et pied → arpège → contretemps → cloches → claquement du dernier tour.
 // Hors de l'eau le filtre s'ouvre d'un coup ; quand le requin approche, un bourdon grave s'installe.
+// La profondeur vient de trois plans : devant, le rythme et l'arpège, secs ; au milieu, la nappe et les cloches ; au loin,
+// une grotte longue et sombre où passe de temps en temps un chant lointain. Tout en bas, une note très grave tient l'accord.
+// Le mixage suit les règles d'un studio : rien de grave dans la réverbération, le bas-médium dégagé, le grave qui s'efface
+// sous chaque coup de pied, et les bruits (eau, souffles, contretemps) tenus loin derrière la musique.
 
 /** Le tempo : une noire dure le temps d'un battement de nage, un pas de séquenceur vaut une double croche. */
 export const NOIRE = 0.6, PAS = NOIRE / 4;
@@ -35,6 +39,13 @@ const ARPEGE = [0, 1, 2, 3, 2, 1, 3, 2];       // ordre des voix de l'accord
 // Le battement de Nao joue une note de la gamme, plus haute à chaque cran de chaîne : il fait partie de la musique.
 const GAMME = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.26, 739.99, 880.0];
 const PERLES = [880, 987.77, 1108.73, 1174.66, 1318.51, 1479.98, 1760, 1975.53, 2217.46, 2349.32];
+// La seconde voix des cloches chante deux crans plus bas dans la gamme pentatonique de ré : une quarte, parfois une tierce.
+const PENTA = [2, 4, 6, 9, 11];
+function deuxCransSous(midi) { let n = midi, crans = 0; while (crans < 2) { n--; if (PENTA.includes(n % 12)) crans++; } return n; }
+
+// Les bruits de fond, tenus bas : ils donnent le lieu, ils ne doivent jamais passer devant la musique.
+const EAU = 0.045;        // le grondement de l'eau (il était à 0,10 : −7 dB)
+const SOUFFLE_NAGE = 0.12; // le souffle de chaque battement (il était à 0,20 : −4,5 dB)
 
 export class Sons {
   /** muet : aucun son (essais automatiques) ; sourd : tout le son tourne mais rien ne sort (essais du son lui-même) ;
@@ -45,7 +56,7 @@ export class Sons {
     this.voulu = !muet && lire() !== '0';
     this.actif = false; this.ctx = null; this.tic = null;
     this.mode = 'menu'; this.I = 0; this.chaine = 0; this.dernierTour = false; this.sourdJusqua = 0;
-    this.pas = 0; this.tPas = 0; this.vus = new Map();
+    this.pas = 0; this.tPas = 0; this.vus = new Map(); this.reprise = -1;
     if (ctx) { this.ctx = ctx; this.monter(); this.actif = true; this.sortie.gain.value = 1; }
   }
 
@@ -103,23 +114,29 @@ export class Sons {
     this.clarte = this.filtre('lowpass', 3000, 0.5);
     // « Présence » : un peu d'aigu rendu à la musique, pour qu'elle reste lisible sur le haut-parleur d'un téléphone.
     const presence = this.filtre('highshelf', 2600); presence.gain.value = 7;
-    this.musique.connect(this.clarte); this.clarte.connect(presence); presence.connect(this.sortie);
+    // « Dégagé » : autour de 300 Hz, nappe, basse et réverbération s'empilent et brouillent tout. On y creuse un peu.
+    const degage = this.filtre('peaking', 300, 0.9); degage.gain.value = -3.5;
+    this.musique.connect(this.clarte); this.clarte.connect(degage); degage.connect(presence); presence.connect(this.sortie);
     this.effets = this.gain(1);
     this.effets.connect(this.sortie);
 
     // La salle : une longue réverbération sombre, comme une grotte sous-marine. C'est elle qui rend le son envoûtant.
-    this.salle = c.createConvolver();
-    this.salle.buffer = this.reponse(3.2);
-    const retour = this.gain(0.85);
-    this.salle.connect(retour); retour.connect(this.clarte);
+    // Rien de grave n'y entre (coupe-bas à 240 Hz) : une réverbération grave ne donne pas de la profondeur, elle noie.
+    // Le son y arrive 24 ms après le son direct : l'attaque reste nette devant, la salle s'ouvre derrière.
+    this.salle = this.filtre('highpass', 240, 0.6);
+    const avance = c.createDelay(0.1), grotte = c.createConvolver(), voile = this.filtre('lowpass', 6800, 0.5);
+    avance.delayTime.value = 0.024;
+    grotte.buffer = this.reponse(4.2);
+    this.retour = this.gain(0.85);
+    this.salle.connect(avance); avance.connect(grotte); grotte.connect(voile); voile.connect(this.retour); this.retour.connect(this.clarte);
     const versSalle = this.gain(0.16);
     this.effets.connect(versSalle); versSalle.connect(this.salle);
 
     // L'écho : un ping-pong en croche pointée (0,45 s) à gauche, croche (0,3 s) à droite.
     this.echo = this.gain(1);
-    const eg = c.createDelay(1), ed = c.createDelay(1), ef = this.filtre('lowpass', 2400, 0.5), boucle = this.gain(0.34);
+    const eg = c.createDelay(1), ed = c.createDelay(1), ef = this.filtre('lowpass', 2400, 0.5), eh = this.filtre('highpass', 320, 0.5), boucle = this.gain(0.34);
     eg.delayTime.value = NOIRE * 0.75; ed.delayTime.value = NOIRE * 0.5;
-    this.echo.connect(eg); eg.connect(ef); ef.connect(ed); ed.connect(boucle); boucle.connect(eg);
+    this.echo.connect(eh); eh.connect(eg); eg.connect(ef); ef.connect(ed); ed.connect(boucle); boucle.connect(eg);
     const pg = this.cote(-0.65), pd = this.cote(0.65), niveauEcho = this.gain(0.55);
     eg.connect(pg); ed.connect(pd); pg.connect(niveauEcho); pd.connect(niveauEcho); niveauEcho.connect(this.musique);
 
@@ -132,10 +149,14 @@ export class Sons {
     const nappeSalle = this.gain(0.45);
     this.nappe.connect(nappeSalle); nappeSalle.connect(this.salle);
     this.voix = [];
+    // Deux ondulations très lentes, une par côté, font flotter la justesse de quelques centièmes : la nappe devient un choeur
+    // large, et la gauche ne dit jamais tout à fait la même chose que la droite.
+    const flotte = [0.13, 0.19].map((f) => { const l = c.createOscillator(), a = this.gain(5); l.frequency.value = f; l.connect(a); l.start(); return a; });
     ACCORDS[0].nappe.forEach((n, i) => {
       for (const d of [-8, 8]) {
         const o = c.createOscillator(), g = this.gain(i === 0 ? 0.026 : 0.022), p = this.cote((d < 0 ? -1 : 1) * (0.4 + 0.15 * i)); // chaque note a une voix à gauche, une à droite
         o.type = 'sawtooth'; o.frequency.value = hz(n); o.detune.value = d;
+        flotte[d < 0 ? 0 : 1].connect(o.detune);
         o.connect(g); g.connect(p); p.connect(this.nappeFiltre); o.start();
         this.voix.push({ o, i });
       }
@@ -148,13 +169,25 @@ export class Sons {
     this.voixHaute = c.createOscillator(); this.voixHaute.type = 'sine'; this.voixHaute.frequency.value = hz(78);
     this.voixHaute.connect(this.scintille); this.scintille.connect(this.salle); this.voixHaute.start();
 
-    // Fond d'eau : un grondement sourd en boucle, qui s'efface dans les airs.
-    const n = c.sampleRate * 2, buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
-    let b = 0;
-    for (let i = 0; i < n; i++) { b = b * 0.985 + (Math.random() * 2 - 1) * 0.015; d[i] = b * 5 * Math.min(1, i / 2000, (n - i) / 2000); }
-    const eau = c.createBufferSource();
-    this.eau = this.gain(0.12);
-    eau.buffer = buf; eau.loop = true; eau.connect(this.eau); this.eau.connect(this.sortie); eau.start();
+    // Le fond : une seule note très grave qui tient la fondamentale de l'accord, et s'efface sous chaque coup de pied.
+    // Un téléphone ne la rend pas ; au casque ou sur des enceintes, c'est elle qui donne le sol sous la musique.
+    this.sub = c.createOscillator(); this.sub.frequency.value = hz(ACCORDS[0].basse);
+    this.subNiveau = this.gain(0); this.subPompe = this.gain(1);
+    this.sub.connect(this.subNiveau); this.subNiveau.connect(this.subPompe); this.subPompe.connect(this.musique); this.sub.start();
+
+    // Fond d'eau : un grondement sourd, large, qui s'efface dans les airs. Six secondes dont la fin se fond dans le début
+    // (la boucle ne s'entend pas), différentes à gauche et à droite, et tenues loin derrière la musique.
+    const F = c.sampleRate, n = F * 6, fondu = Math.floor(F * 0.5), buf = c.createBuffer(2, n, F);
+    for (let v = 0; v < 2; v++) {
+      const brut = new Float32Array(n + fondu), d = buf.getChannelData(v);
+      let b = 0;
+      for (let i = 0; i < n + fondu; i++) { b = b * 0.985 + (Math.random() * 2 - 1) * 0.015; brut[i] = b * 5; }
+      d.set(brut.subarray(0, n));
+      for (let i = 0; i < fondu; i++) { const k = i / fondu; d[i] = brut[i] * Math.sqrt(k) + brut[n + i] * Math.sqrt(1 - k); }
+    }
+    const eau = c.createBufferSource(), eauBas = this.filtre('highpass', 60, 0.5);
+    this.eau = this.gain(EAU);
+    eau.buffer = buf; eau.loop = true; eau.connect(eauBas); eauBas.connect(this.eau); this.eau.connect(this.sortie); eau.start();
 
     // Bruit blanc partagé : contretemps, claquements, montées.
     const nb = c.sampleRate, bruit = c.createBuffer(1, nb, c.sampleRate), db = bruit.getChannelData(0);
@@ -176,17 +209,19 @@ export class Sons {
     this.tPas = c.currentTime + 0.1; this.pas = 0;
   }
 
-  /** La réponse de la salle : un bruit stéréo qui s'éteint en s'assombrissant. */
+  /** La réponse de la salle, une grotte sous-marine : quelques échos nets tout de suite (les parois proches), puis une
+      queue dont l'aigu s'éteint en une seconde et dont le médium sombre tient quatre secondes. Gauche et droite diffèrent. */
   reponse(duree) {
-    const c = this.ctx, n = Math.floor(c.sampleRate * duree), buf = c.createBuffer(2, n, c.sampleRate);
+    const c = this.ctx, F = c.sampleRate, n = Math.floor(F * duree), buf = c.createBuffer(2, n, F);
     for (let v = 0; v < 2; v++) {
       const d = buf.getChannelData(v);
-      let doux = 0;
+      let sombre = 0, clair = 0;
       for (let i = 0; i < n; i++) {
-        const t = i / n, k = 0.8 - 0.7 * t; // de plus en plus sourd
-        doux += (Math.random() * 2 - 1 - doux) * k;
-        d[i] = doux * Math.pow(1 - t, 2.6) * Math.min(1, i / (c.sampleRate * 0.012));
+        const s = i / F, blanc = Math.random() * 2 - 1;
+        sombre += (blanc - sombre) * 0.13; clair += (blanc - clair) * 0.6;
+        d[i] = (clair * 0.55 * Math.exp(-s / 0.3) + sombre * 2.1 * Math.exp(-s / 0.58)) * Math.min(1, i / (F * 0.006)) * Math.min(1, (n - i) / (F * 0.4));
       }
+      for (let k = 0; k < 7; k++) d[Math.floor(F * (0.009 + 0.012 * k + Math.random() * 0.007))] += (k % 2 ? -1 : 1) * 0.8 * Math.pow(0.76, k);
     }
     return buf;
   }
@@ -202,12 +237,13 @@ export class Sons {
     // L'intensité monte vite (une seconde) et retombe lentement : la musique ne s'effondre pas au premier faux pas.
     this.I += (cible - this.I) * (1 - Math.exp(-dt / (cible > this.I ? 0.9 : 2.4)));
     const I = this.I, sourd = this.ctx.currentTime < this.sourdJusqua, menace = clamp01(e.requin || 0);
-    this.vers(this.nappeFiltre.frequency, lerp(520, 3200, I) * (e.galerie ? 0.75 : 1), 0.3);
-    this.vers(this.clarte.frequency, e.mode === 'pause' ? 480 : sourd ? 360 : e.air ? 17000 : e.mode === 'menu' ? 3400 : lerp(2400, 11000, I), e.air || sourd ? 0.04 : 0.2);
-    this.vers(this.eau.gain, e.air ? 0.012 : 0.1, 0.1);
+    this.vers(this.nappeFiltre.frequency, lerp(520, 2600, I) * (e.galerie ? 0.75 : 1), 0.3);
+    this.vers(this.clarte.frequency, e.mode === 'pause' ? 480 : sourd ? 360 : e.air ? 17000 : e.mode === 'menu' ? 3400 : lerp(2800, 11000, I), e.air || sourd ? 0.04 : 0.2);
+    this.vers(this.eau.gain, e.air ? EAU * 0.15 : EAU, 0.1);
+    this.vers(this.subNiveau.gain, e.mode === 'course' ? 0.026 + 0.03 * I : e.mode === 'menu' ? 0.02 : e.mode === 'arrivee' ? 0.03 : 0, 0.5);
     this.vers(this.vent.gain, e.air ? 0.05 : 0, e.air ? 0.05 : 0.12);
     this.vers(this.scintille.gain, e.galerie ? 0.03 : 0.014 * clamp01((I - 0.55) / 0.45), 0.6);
-    this.vers(this.tension.gain, 0.2 * menace, 0.25);
+    this.vers(this.tension.gain, 0.15 * menace, 0.25);
     this.vers(this.pouls.frequency, 4 + 6 * menace, 0.3);
     this.vers(this.musique.gain, e.mode === 'pause' ? 0.45 : 0.9 - 0.22 * menace, 0.3);
   }
@@ -271,8 +307,14 @@ export class Sons {
     if (dansAccord === 0) {
       this.voix.forEach((v) => v.o.frequency.setTargetAtTime(hz(A.nappe[v.i]), t, 0.14));
       this.voixHaute.frequency.setTargetAtTime(hz(A.nappe[3] + 12), t, 0.3);
+      this.sub.frequency.setTargetAtTime(hz(A.basse), t, 0.06);
     }
     if (mode === 'pause' || mode === 'decompte') return;
+    // Le chant lointain : au calme toutes les dix secondes, en course une fois par tour à peu près, et plus discret.
+    if (dansAccord === 8 && (mode === 'course' ? rang % 4 === 1 : rang % 2 === 1)) {
+      const monte = rang % 4 === 1;
+      this.chant(t, A.nappe[monte ? 2 : 3], A.nappe[monte ? 3 : 2], mode === 'course' ? 0.03 * (1 - 0.4 * I) : 0.034);
+    }
 
     if (mode === 'menu') {
       // Au calme : une basse tenue, et les cloches qui chantent une note sur deux.
@@ -282,27 +324,51 @@ export class Sons {
     }
 
     const course = mode === 'course';
+    // Les doubles croches impaires traînent d'un rien (21 ms) : l'arpège et les contretemps balancent au lieu de mitrailler.
+    const tb = k % 2 === 1 ? t + PAS * 0.14 : t;
     // Pied : un coup sourd sur chaque temps. C'est le métronome du joueur.
     if (course && k % 4 === 0) {
       this.pied(t, 0.26 + 0.14 * I, 0.22);
-      // La nappe plonge sous chaque coup puis revient : le mixage respire avec le rythme.
-      this.nappe.gain.setValueAtTime(0.58, t); this.nappe.gain.linearRampToValueAtTime(1, t + 0.34);
+      this.pomper(t);
     }
+    // Toutes les huit mesures (un tour de piste, à peu près), la reprise s'annonce : l'eau se retire, trois toms descendent,
+    // puis une vague s'abat sur le premier temps.
+    if (course && rang % 4 === 3) {
+      if (dansAccord === 20 && I >= 0.5) { this.aspire(t, 12 * PAS); this.reprise = rang + 1; }
+      if (this.reprise === rang + 1) { if (dansAccord === 28) this.tom(t, 57, 0.13); if (dansAccord === 30) this.tom(t, 54, 0.12); if (dansAccord === 31) this.tom(t, 50, 0.14); }
+    }
+    if (course && dansAccord === 0 && this.reprise === rang) { this.vague(t); this.reprise = -1; }
     // Basse : tenue quand c'est calme, syncopée quand la course s'anime.
     if (I < 0.42) { if (k === 0 || k === 8) this.basse(t, A.basse + 12, 7, 0.11, I); }
     else if (BASSE_VIVE.includes(k)) this.basse(t, A.basse + (k === 14 ? 24 : 12), k === 14 ? 2 : 2.6, 0.12, I);
     // Arpège : croches d'abord, doubles croches quand la chaîne monte, une octave plus haut à pleine intensité.
     if (I >= 0.28 && (I >= 0.55 || k % 2 === 0)) {
       const rangArp = I >= 0.55 ? n : n / 2, voix = ARPEGE[rangArp % ARPEGE.length];
-      this.pince(t, A.nappe[voix] + (I > 0.82 && rangArp % 4 === 3 ? 24 : 12), 0.08 + 0.05 * I, rangArp % 2 ? 0.55 : -0.55, I);
+      // Accents : le temps devant, la croche juste derrière, les doubles croches en retrait. Un arpège joué, pas tapé.
+      const accent = k % 4 === 0 ? 1.12 : k % 2 === 0 ? 0.95 : 0.78;
+      this.pince(tb, A.nappe[voix] + (I > 0.82 && rangArp % 4 === 3 ? 24 : 12), (0.095 + 0.06 * I) * accent, rangArp % 2 ? 0.7 : -0.7, I);
     }
-    // Contretemps : un souffle sec entre les temps, puis sur toutes les doubles croches.
-    if (course && I >= 0.4 && (k % 4 === 2 || (I >= 0.75 && k % 2 === 1))) this.souffleSec(t, (k % 4 === 2 ? 0.1 : 0.05) * (0.7 + 0.5 * I), k % 4 === 2 ? 0.3 : -0.35);
+    // Contretemps : un souffle sec entre les temps, puis, très en retrait, sur toutes les doubles croches.
+    if (course && I >= 0.4 && (k % 4 === 2 || (I >= 0.75 && k % 2 === 1))) this.souffleSec(tb, (k % 4 === 2 ? 0.066 : 0.026) * (0.7 + 0.5 * I), k % 4 === 2 ? 0.3 : -0.35);
     // Dernier tour, ou tout en haut de l'intensité : un claquement sur les temps 2 et 4. La course s'emballe.
     if (course && (this.dernierTour || I >= 0.9) && (k === 4 || k === 12)) this.claque(t, 0.17);
     // Cloches : le chant entre quand la chaîne est belle, et reste pour l'arrivée.
     if (I >= 0.6 || this.dernierTour || mode === 'arrivee') {
-      for (const [p, note, long] of PHRASES[rang % PHRASES.length]) if (p === dansAccord) this.cloche(t, note, long, mode === 'arrivee' ? 0.085 : 0.1);
+      // Au dernier tour, tout en haut de l'intensité et à l'arrivée, une seconde voix double le chant, plus bas et plus loin.
+      const deux = this.dernierTour || I >= 0.85 || mode === 'arrivee';
+      for (const [p, note, long] of PHRASES[rang % PHRASES.length]) {
+        if (p !== dansAccord) continue;
+        this.cloche(t, note, long, mode === 'arrivee' ? 0.095 : 0.115);
+        if (deux) this.cloche(t + 0.012, deuxCransSous(note), long, 0.045);
+      }
+    }
+  }
+
+  /** Sous chaque coup de pied, la nappe, la note du fond et la salle s'effacent un instant puis reviennent : le coup passe
+      net, et tout le mixage respire avec le rythme. */
+  pomper(t) {
+    for (const [g, creux, plein] of [[this.nappe.gain, 0.58, 1], [this.subPompe.gain, 0.2, 1], [this.retour.gain, 0.6, 0.85]]) {
+      g.setTargetAtTime(creux, t, 0.005); g.setTargetAtTime(plein, t + 0.04, 0.1);
     }
   }
 
@@ -330,7 +396,7 @@ export class Sons {
 
   /** Corde pincée : une dent de scie dont le filtre se referme aussitôt, envoyée dans l'écho. */
   pince(t, midi, v, pan, I) {
-    const c = this.ctx, o = c.createOscillator(), fl = this.filtre('lowpass', 900, 2.2), g = this.gain(0.0001), p = this.cote(pan), e = this.gain(0.42), s = this.gain(0.3);
+    const c = this.ctx, o = c.createOscillator(), fl = this.filtre('lowpass', 900, 2.2), g = this.gain(0.0001), p = this.cote(pan), e = this.gain(0.42), s = this.gain(0.2);
     o.type = 'sawtooth'; o.frequency.value = hz(midi);
     fl.frequency.setValueAtTime(1400 + 4600 * I, t); fl.frequency.exponentialRampToValueAtTime(700, t + 0.2);
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
@@ -348,11 +414,58 @@ export class Sons {
     o.start(t); m.start(t); o.stop(t + duree + 0.05); m.stop(t + duree + 0.05);
   }
 
+  /** Contretemps : un grain d'aigu très court, taillé autour de 9 kHz (un bruit brut à cet endroit grésille). */
   souffleSec(t, v, pan) {
-    const c = this.ctx, s = c.createBufferSource(), f = this.filtre('highpass', 7200), g = this.gain(0.0001), p = this.cote(pan);
+    const c = this.ctx, s = c.createBufferSource(), f = this.filtre('bandpass', 9200, 1.1), g = this.gain(0.0001), p = this.cote(pan);
     s.buffer = this.bruit;
-    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
-    s.connect(f); f.connect(g); g.connect(p); p.connect(this.musique); s.start(t, Math.random() * 0.8, 0.07);
+    g.gain.setValueAtTime(v * 1.6, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.034);
+    s.connect(f); f.connect(g); g.connect(p); p.connect(this.musique); s.start(t, Math.random() * 0.8, 0.06);
+  }
+
+  /** Le chant lointain : une voix pure qui glisse d'une note de l'accord à une autre, presque toute dans la grotte et
+      dans l'écho. On ne l'écoute pas, on la devine : c'est elle qui dit que le lagon est grand. midi : notes de et vers. */
+  chant(t, de, vers, v) {
+    const c = this.ctx, f0 = hz(de), f1 = hz(vers), g = this.gain(0.0001), sec = this.gain(0.3), s = this.gain(1), e = this.gain(0.45);
+    const vib = c.createOscillator(), pv = this.gain(0);
+    vib.frequency.value = 5.2; pv.gain.setValueAtTime(0, t + 0.8); pv.gain.linearRampToValueAtTime(f1 * 0.007, t + 2.6); vib.connect(pv);
+    for (const [mul, niveau] of [[1, 1], [2, 0.16]]) {
+      const o = c.createOscillator(), n = this.gain(niveau);
+      o.frequency.setValueAtTime(f0 * mul * 0.94, t); o.frequency.exponentialRampToValueAtTime(f0 * mul, t + 0.5);
+      o.frequency.setValueAtTime(f0 * mul, t + 1.3); o.frequency.exponentialRampToValueAtTime(f1 * mul, t + 2.2);
+      pv.connect(o.frequency); o.connect(n); n.connect(g); o.start(t); o.stop(t + 4.6);
+    }
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.7); g.gain.setTargetAtTime(0.0001, t + 2.5, 0.45);
+    g.connect(sec); sec.connect(this.musique); g.connect(s); s.connect(this.salle); g.connect(e); e.connect(this.echo);
+    vib.start(t); vib.stop(t + 4.6);
+  }
+
+  /** L'eau qui se retire avant la reprise : un souffle qui monte et s'ouvre, coupé net sur le premier temps. */
+  aspire(t, duree) {
+    const c = this.ctx, s = c.createBufferSource(), f = this.filtre('bandpass', 500, 1.2), g = this.gain(0.0001), r = this.gain(0.4);
+    s.buffer = this.bruit; s.loop = true;
+    f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(6000, t + duree);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + duree); g.gain.setTargetAtTime(0.0001, t + duree, 0.015);
+    s.connect(f); f.connect(g); g.connect(this.musique); g.connect(r); r.connect(this.salle); s.start(t); s.stop(t + duree + 0.2);
+  }
+
+  /** Tom : une peau grave qui tombe d'une quinte en un instant. */
+  tom(t, midi, v) {
+    const c = this.ctx, f = hz(midi), o = c.createOscillator(), g = this.gain(0.0001), r = this.gain(0.25);
+    o.frequency.setValueAtTime(f * 1.5, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.07);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    o.connect(g); g.connect(this.musique); g.connect(r); r.connect(this.salle); o.start(t); o.stop(t + 0.33);
+  }
+
+  /** La vague de la reprise : un coup très grave qui descend, et une gerbe d'écume qui retombe dans la grotte. */
+  vague(t) {
+    const c = this.ctx, o = c.createOscillator(), g = this.gain(0.0001);
+    o.frequency.setValueAtTime(84, t); o.frequency.exponentialRampToValueAtTime(37, t + 0.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.26, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    o.connect(g); g.connect(this.musique); o.start(t); o.stop(t + 1.15);
+    const s = c.createBufferSource(), f = this.filtre('highpass', 5200), ge = this.gain(0.0001), r = this.gain(0.6);
+    s.buffer = this.bruit; s.loop = true;
+    ge.gain.setValueAtTime(0.0001, t); ge.gain.linearRampToValueAtTime(0.05, t + 0.008); ge.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
+    s.connect(f); f.connect(ge); ge.connect(this.musique); ge.connect(r); r.connect(this.salle); s.start(t); s.stop(t + 1.75);
   }
 
   claque(t, v) {
@@ -383,7 +496,7 @@ export class Sons {
     s.connect(f); f.connect(g); g.connect(this.effets); s.start();
   }
   battement(q, chaine) {
-    this.souffle(0.16, 0.2, q === 2 ? 1500 : 850);
+    this.souffle(0.16, SOUFFLE_NAGE, q === 2 ? 1500 : 850);
     if (q === 0) { this.note(150, 0.16, 0.08, 'triangle', -40); return; }
     this.caler();
     const f = GAMME[Math.min(chaine, GAMME.length - 1)];

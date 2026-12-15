@@ -1086,7 +1086,8 @@ class Partie {
       this.sons.veine(); vibrer(15);
       this.rendu.gerbe(p.x, p.y, p.z, 16, 2.6, 0);
       // Dans la galerie, « Passage secret ! » dit déjà tout : la veine se tait.
-      if (!veines()[v].secrete && this.veinesPrises++ === 0) this.dire('Veine de courant !', 'lagon', 1.0, 'moyen');
+      // Le mot dit ce qu'elle donne : un tube bleu n'explique rien tout seul.
+      if (!veines()[v].secrete && this.veinesPrises++ === 0) this.dire('Veine de courant  +' + String(veines()[v].force).replace('.', ',') + ' m/s', 'lagon', 1.2, 'moyen');
     }
     this.veine = v;
     // La galerie : on la découvre en y entrant pour de bon, derrière la paroi.
