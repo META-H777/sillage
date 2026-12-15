@@ -9,6 +9,8 @@ import { Defis, formatReste } from './defi.js';
 import { Rivaux, RIVAUX, rival, formatAvance } from './rivaux.js';
 import { Predateur, REQUIN } from './predateur.js';
 import { Sons } from './son.js';
+import { Liaison, nouveauCode, lireCode } from './liaison.js';
+import { Versus, hasardCommun } from './versus.js';
 
 const DT = 1 / 60;
 const TOURS = 3;
@@ -23,6 +25,9 @@ const CLE_GARAGE = 'sillage.garage';
 const CLE_DEFI = 'sillage.defi';
 const CLE_RIVAUX = 'sillage.rivaux';
 const CLE_REQUIN = 'sillage.requin';
+const CLE_NOM = 'sillage.nom'; // le nom choisi pour le 1 contre 1
+// L'adresse publique du jeu : c'est elle qu'on envoie pour inviter, même si on joue depuis une autre page.
+const ADRESSE = 'https://meta-h777.github.io/sillage/';
 // La nage a changé (plus rapide, avec du dérapage) : les temps d'avant ne se comparent plus. Changer ce numéro
 // efface le record et son fantôme au prochain lancement ; coquillages, garage et rivaux battus restent.
 const CLE_NAGE = 'sillage.nage', NAGE = '3';
@@ -37,9 +42,9 @@ const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } c
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('repere-requin')) {
+if (!document.getElementById('versus')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === 'requin'; sessionStorage.setItem('sillage.rechargee', 'requin'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'versus'; sessionStorage.setItem('sillage.rechargee', 'versus'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -56,6 +61,9 @@ const el = {
   defi: $('defi'), ouvrirDefi: $('ouvrir-defi'), defiNom: $('defi-nom'), defiTexte: $('defi-texte'), defiGain: $('defi-gain'), defiSerie: $('defi-serie'),
   defiEtat: $('defi-etat'), defiJouer: $('defi-jouer'), defiFermer: $('defi-fermer'), defiSuivi: $('defi-suivi'),
   rivaux: $('rivaux'), ouvrirRivaux: $('ouvrir-rivaux'), rivauxResume: $('rivaux-resume'), rivauxListe: $('rivaux-liste'), rivalTexte: $('rival-texte'),
+  versus: $('versus'), ouvrirVersus: $('ouvrir-versus'), versusTitre: $('versus-titre'), versusTexte: $('versus-texte'), versusCode: $('versus-code'),
+  versusNomLigne: $('versus-nom-ligne'), versusNom: $('versus-nom'), versusAction: $('versus-action'), versusRejoindre: $('versus-rejoindre'),
+  versusSaisie: $('versus-saisie'), versusEntrer: $('versus-entrer'), versusFermer: $('versus-fermer'), pauseTitre: $('pause-titre'),
   rivalDefier: $('rival-defier'), rivauxFermer: $('rivaux-fermer'), nomRival: $('nom-rival'), danger: $('danger'), repere: $('repere-requin'), repereMetres: $('repere-metres'),
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
   garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
@@ -181,6 +189,14 @@ class Partie {
     this.rivaux = new Rivaux(() => memoire(CLE_RIVAUX), (t) => { if (!this.fige) memoire(CLE_RIVAUX, t); });
     this.duel = null; this.rival = null; this.suivi = null; this.duelSuivant = null; this.rivalArrive = false;
     this.rivalVu = this.rivaux.prochain().id;
+    // Le 1 contre 1 : un autre joueur, en direct. enVersus : la course en cours (ou sa carte d'arrivée) est un duel entre joueurs.
+    this.versus = new Versus({
+      version: NAGE, moi: { nom: memoire(CLE_NOM) || '', robe: '' }, // la robe est lue au moment de créer ou de rejoindre un duel
+      change: () => this.afficherVersus(), partir: (dans, graine) => this.partirVersus(dans, graine),
+      dire: (texte) => this.dire(texte, 'blanc', 2, 'moyen'),
+    });
+    this.enVersus = false; this.versusGo = 0; this.versusTop = 0; this.versusFete = false;
+    this.invitation = lireCode(location.search); // arrivé par un lien d'invitation : on ira droit au duel
     this.parcours = null;
     fetch('./modeles/rivaux.json').then((r) => (r.ok ? r.json() : null)).then((d) => { this.parcours = d; this.afficherRivaux(); }).catch(() => { /* sans ses rivaux, le jeu reste un contre-la-montre */ });
     this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medailles(this.record));
@@ -260,8 +276,20 @@ class Partie {
       });
       el.rivalDefier.addEventListener('click', () => { if (this.parcours) this.lancer(this.rivalVu); });
     }
+    // « if » : une page d'accueil restée en mémoire du navigateur n'a pas encore le panneau du 1 contre 1.
+    if (el.versus) {
+      el.ouvrirVersus.addEventListener('click', () => this.ouvrirVersus());
+      el.versusAction.addEventListener('click', () => this.agirVersus());
+      el.versusEntrer.addEventListener('click', () => this.rejoindreVersus(lireCode(el.versusSaisie.value)));
+      el.versusSaisie.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.rejoindreVersus(lireCode(el.versusSaisie.value)); });
+      el.versusFermer.addEventListener('click', () => this.fermerVersus());
+      if (this.invitation && el.plonger) el.plonger.textContent = 'Touche pour rejoindre le duel';
+    }
     el.revoir.addEventListener('click', () => { el.reglages.hidden = true; this.appris = false; this.lancer(); });
-    el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.fondu(); this.rejouer(); });
+    el.rejouer.addEventListener('click', () => {
+      if (this.enVersus && this.versus.relie) { this.versus.pret(true); return; } // la revanche part quand les deux la demandent
+      this.noter((c) => { c.rejouees++; }); this.fondu(); this.rejouer();
+    });
     el.versLagon.addEventListener('click', () => this.montrerLagon());
     if (el.garage) {
       el.ouvrirGarage.addEventListener('click', () => this.ouvrirGarage());
@@ -334,14 +362,15 @@ class Partie {
       location.reload();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.repeat) return;
-      if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
+      if (e.repeat || (e.target && e.target.tagName === 'INPUT')) return; // dans un champ, on écrit
+      if (e.code === 'KeyR' && !this.demo && !this.ecole && !this.enVersus) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
-      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden || !el.rivaux.hidden;
+      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden || !el.rivaux.hidden || !!(el.versus && !el.versus.hidden);
       if (e.code === 'KeyP' && !panneau) { if (this.enPause) this.reprendre(); else this.pauser(); return; }
       if (this.fin && !this.fin.fini && e.code !== 'Enter') this.passerFin();
       if (e.code === 'Escape') {
-        if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = el.rivaux.hidden = true;
+        if (el.versus && !el.versus.hidden) this.fermerVersus();
+        else if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = el.rivaux.hidden = true;
         else if (this.ecran === 'garage') this.fermerGarage();
         else if (this.enPause) this.reprendre();
         else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon();
@@ -416,7 +445,7 @@ class Partie {
     const prochain = this.rivaux.prochain(), tous = this.rivaux.tousBattus();
     el.ouvrirRivaux.hidden = !this.appris; // les duels viennent après l'école
     el.ouvrirRivaux.style.setProperty('--robe', couleur(prochain.robe.dos));
-    el.rivauxResume.textContent = tous ? 'Duels : tous battus ✓' : 'Duel : ' + prochain.nom + ' ›';
+    el.rivauxResume.textContent = tous ? 'Duels ✓' : 'Duel : ' + prochain.nom + ' ›';
     if (!this.rivaux.ouvert(this.rivalVu)) this.rivalVu = prochain.id;
     const vu = rival(this.rivalVu);
     el.rivauxListe.replaceChildren(...RIVAUX.map((r, k) => {
@@ -441,6 +470,7 @@ class Partie {
 
   /** Le bouton principal de l'arrivée : la même course, ou le rival suivant après une première victoire. */
   rejouer() {
+    if (this.enVersus) this.finVersus(); // l'autre n'est plus là : on rejoue seul
     if (this.duelSuivant) this.duel = this.duelSuivant;
     this.recommencer();
   }
@@ -575,14 +605,175 @@ class Partie {
     this.sons.demarrer();
     this.sons.touche();
     el.titre.hidden = true;
-    if (this.appris) { this.fondu(); this.ecran = 'lagon'; el.lagon.hidden = false; this.afficherPalmares(); el.jouer.focus({ preventScroll: true }); }
+    if (this.appris || (this.invitation && el.versus)) {
+      this.fondu(); this.ecran = 'lagon'; el.lagon.hidden = false; this.afficherPalmares(); el.jouer.focus({ preventScroll: true });
+      // Venu par un lien d'invitation : droit au duel, même pour une toute première visite.
+      if (this.invitation && el.versus) { const code = this.invitation; this.invitation = ''; this.oublierInvitation(); this.ouvrirVersus(); this.rejoindreVersus(code); }
+    }
     else this.lancer();
+  }
+
+  // ------------------------------------------------------------------ 1 contre 1
+  /** Le panneau du 1 contre 1 : créer un duel, le rejoindre, attendre l'autre, se dire prêt. */
+  ouvrirVersus() {
+    if (!el.versus) return;
+    el.versusNom.value = this.versus.moi.nom;
+    el.versus.hidden = false;
+    this.afficherVersus();
+  }
+
+  /** Le nom tapé (dix lettres au plus), gardé pour la prochaine fois ; la robe portée aujourd'hui. */
+  nommerVersus(parDefaut) {
+    const nom = el.versusNom.value.replace(/\s+/g, ' ').trim().slice(0, 10);
+    memoire(CLE_NOM, nom);
+    this.versus.moi.nom = nom || parDefaut;
+    this.versus.moi.robe = this.garage.porte.robe;
+  }
+
+  nouerVersus() { return new Liaison({ etat: (nom, detail) => this.versus.etat(nom, detail), message: (m) => this.versus.recevoir(m) }); }
+
+  creerVersus() {
+    this.nommerVersus('Joueur 1');
+    const code = nouveauCode(), fil = this.nouerVersus();
+    this.versus.ouvrir(fil, code);
+    fil.ouvrir(code);
+  }
+
+  rejoindreVersus(code) {
+    if (!code) { el.versusTexte.textContent = 'Le code fait cinq lettres ou chiffres. Tu peux aussi coller le lien entier.'; el.versusSaisie.focus({ preventScroll: true }); return; }
+    this.nommerVersus('Joueur 2');
+    const fil = this.nouerVersus();
+    this.versus.rejoindre(fil, code);
+    fil.rejoindre(code);
+  }
+
+  /** Le gros bouton du panneau : créer, envoyer le lien, se dire prêt, réessayer. */
+  agirVersus() {
+    const v = this.versus;
+    if (v.phase === 'accueil') this.creerVersus();
+    else if (v.phase === 'attente') this.inviterVersus();
+    else if (v.phase === 'salon') v.pret(true);
+    else if (v.phase === 'erreur') { v.quitter(); this.afficherVersus(); }
+  }
+
+  /** Envoie le lien d'invitation : la feuille de partage du téléphone, sinon le presse-papiers, sinon le lien à l'écran. */
+  async inviterVersus() {
+    const ici = /(^|\.)github\.io$|^localhost$|^127\.0\.0\.1$/.test(location.hostname) ? location.origin + location.pathname : ADRESSE;
+    const lien = ici + '?duel=' + this.versus.code;
+    const dit = (texte) => { el.versusAction.textContent = texte; clearTimeout(this.versusDit); this.versusDit = setTimeout(() => this.afficherVersus(), 2200); };
+    try {
+      if (navigator.share && navigator.maxTouchPoints > 0) { await navigator.share({ title: 'SILLAGE', text: 'Je te défie en 1 contre 1 sur SILLAGE !', url: lien }); return; }
+      await navigator.clipboard.writeText(lien);
+      dit('Lien copié ✓');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return; // le partage a été refermé : rien à dire
+      el.versusTexte.textContent = lien;        // ni partage ni presse-papiers : le lien s'affiche, à recopier
+    }
+  }
+
+  /** « Fermer », « Annuler » ou « Quitter le duel » : tout ce qui était ouvert est refermé, l'autre est prévenu. */
+  fermerVersus() {
+    this.versus.quitter();
+    if (el.versus) el.versus.hidden = true;
+  }
+
+  /** Retire le code d'invitation de l'adresse : recharger la page ne rejoint pas deux fois le même duel. */
+  oublierInvitation() {
+    try {
+      const reste = location.search.replace(/([?&])duel=[^&]*&?/i, '$1').replace(/[?&]$/, '');
+      history.replaceState(null, '', location.pathname + reste + location.hash);
+    } catch (_) { /* tant pis : l'adresse reste telle quelle */ }
+  }
+
+  afficherVersus() {
+    if (!el.versus) return;
+    const v = this.versus, ph = v.phase, lui = v.nomLui;
+    if (this.enVersus && this.etat === 'arrivee') this.afficherVerdict();
+    let titre = 'Défie un ami', action = 'Créer un duel', fermer = 'Fermer', actif = true;
+    let texte = 'La même course, le même départ, chacun sur son écran. Crée un duel et envoie le lien, ou entre le code qu\'on t\'a donné.';
+    if (ph === 'attente') {
+      titre = 'Invite ton adversaire'; fermer = 'Annuler'; action = 'Envoyer le lien'; actif = !!v.ouvert;
+      texte = v.ouvert ? 'Envoie-lui le lien, ou dicte-lui ce code. Le duel s\'ouvre dès qu\'il arrive.' : 'Ouverture du duel…';
+      el.versusCode.textContent = v.code;
+    } else if (ph === 'connexion') { titre = 'Duel ' + v.code; texte = 'Connexion à ton adversaire…'; action = ''; fermer = 'Annuler'; }
+    else if (ph === 'salon') {
+      titre = v.moi.nom + ' contre ' + lui; fermer = 'Quitter le duel'; actif = !v.moi.pret; action = v.moi.pret ? 'Prêt ✓' : 'Prêt';
+      texte = v.moi.pret ? 'En attente de ' + lui + '…' : v.lui.pret ? lui + ' est prêt. À toi !' : lui + ' est là. Trois tours, départ commun dès que vous êtes prêts tous les deux.';
+      if (!this.appris) texte += ' Première fois ? Pouce gauche pour diriger, pouce droit pour battre en rythme.';
+    } else if (ph === 'course') { action = ''; texte = ''; }
+    else if (ph === 'erreur') {
+      titre = v.erreur === 'introuvable' ? 'Duel introuvable' : 'Duel interrompu'; action = 'Recommencer';
+      texte = v.erreur === 'introuvable' ? 'Ce duel n\'existe pas, ou n\'attend plus personne. Vérifie le code, ou demande un nouveau lien.'
+        : v.erreur === 'plein' ? 'Ce duel a déjà ses deux joueurs.'
+        : v.erreur === 'version' ? 'Vous n\'avez pas la même version du jeu. Rechargez la page tous les deux, puis recommencez.'
+        : v.erreur === 'perdu' ? 'La liaison avec ton adversaire est tombée.'
+        : v.erreur === 'navigateur' ? 'Ce navigateur ne permet pas le jeu en direct.'
+        : v.erreur === 'biblio' && location.origin + location.pathname !== ADRESSE && !/^localhost$|^127\./.test(location.hostname) ? 'Le 1 contre 1 se joue sur le site du jeu : ' + ADRESSE
+        : 'Impossible de joindre le service de mise en relation. Vérifie ta connexion, puis recommence.';
+    }
+    el.versusTitre.textContent = titre;
+    el.versusTexte.textContent = texte;
+    el.versusCode.hidden = ph !== 'attente';
+    el.versusNomLigne.hidden = el.versusRejoindre.hidden = ph !== 'accueil';
+    el.versusAction.hidden = !action;
+    el.versusAction.textContent = action;
+    el.versusAction.disabled = !actif;
+    el.versusFermer.textContent = fermer;
+    // Le duel est tombé pendant qu'on regardait un autre écran du Lagon : on le dit.
+    if (ph === 'erreur' && this.ecran === 'lagon') el.versus.hidden = false;
+  }
+
+  /** Le départ est donné par l'hôte : dans `dans` millisecondes, les deux joueurs commencent le même décompte. */
+  partirVersus(dans, graine) {
+    this.fondu();
+    if (el.versus) el.versus.hidden = true;
+    clearTimeout(this.versusTop);
+    this.versusTop = setTimeout(() => {
+      if (this.versus.phase !== 'course') return;
+      this.enVersus = true;
+      this.duel = null;
+      this.requin.hasard = hasardCommun(graine); // le même requin, au même moment, pour les deux
+      this.demo = false;
+      this.ecran = 'jeu';
+      this.entrerEnCourse();
+      this.recommencer();
+    }, dans);
+  }
+
+  /** La carte d'arrivée d'un 1 contre 1 : qui a gagné, de combien, et la revanche. Redessinée quand l'autre arrive. */
+  afficherVerdict() {
+    const v = this.versus, r = v.verdict(), lui = v.nomLui, de = r.ecart === undefined ? '' : formatAvance(r.ecart);
+    const manches = v.manches[0] + v.manches[1] > 1 ? '  Manches ' + v.manches[0] + ' – ' + v.manches[1] + '.' : '';
+    el.arriveeTitre.textContent = r.etat === 'perdu' ? 'Défaite' : r.etat === 'devant' ? 'Premier !' : 'Victoire !';
+    el.arriveeSuite.textContent = r.etat === 'gagne' ? 'Tu bats ' + lui + ' ' + de + '.' + manches
+      : r.etat === 'perdu' ? lui + ' te devance ' + de + '.' + manches
+      : r.etat === 'forfait' ? lui + ' a quitté le duel.'
+      : lui + ' nage encore…';
+    if ((r.etat === 'gagne' || r.etat === 'forfait') && !this.versusFete) { this.versusFete = true; this.sons.reussi(); }
+    el.rejouer.disabled = v.relie && v.moi.pret;
+    el.rejouer.textContent = !v.relie ? 'Rejouer seul' : v.moi.pret ? 'En attente de ' + lui + '…' : v.lui.pret ? 'Revanche : ' + lui + ' est prêt' : 'Revanche';
+  }
+
+  /** Sort du 1 contre 1 : l'autre est prévenu, le requin retrouve son propre hasard. */
+  finVersus() {
+    clearTimeout(this.versusTop);
+    if (!this.enVersus && this.versus.phase === 'accueil') return;
+    this.versus.quitter();
+    this.enVersus = false;
+    this.rival = null;
+    this.requin.hasard = Math.random;
+    if (el.versus) el.versus.hidden = true;
+    if (el.rejouer) el.rejouer.disabled = false;
+    if (this.rendu.rival) this.rendu.rival.visible = false;
   }
 
   // ------------------------------------------------------------------ pause
   /** Fige la course (pas le menu, ni l'arrivée). Recommencer, le son et le retour au Lagon sont rangés ici. */
   pauser() {
     if (!el.pause || this.demo || this.enPause || this.etat === 'arrivee') return;
+    // Un duel en direct ne s'arrête pas : le panneau s'ouvre (son, retour au Lagon), la course continue dessous.
+    if (this.enVersus) { el.recommencer.hidden = true; if (el.pauseTitre) el.pauseTitre.textContent = 'Le duel continue'; el.pause.hidden = false; return; }
+    if (el.pauseTitre) el.pauseTitre.textContent = 'Pause';
     this.enPause = true;
     this.reprise = 0;
     this.sons.guide(0);
@@ -593,6 +784,7 @@ class Partie {
 
   /** La course repart après un court « 3, 2, 1 », le temps de reposer les pouces. */
   reprendre() {
+    if (this.enVersus) { el.pause.hidden = true; return; }
     if (!this.enPause) return;
     this.enPause = false;
     el.pause.hidden = true;
@@ -603,6 +795,7 @@ class Partie {
 
   /** Retour au Lagon, l'accueil du jeu : Nao reprend sa promenade. */
   montrerLagon() {
+    this.finVersus();
     this.fondu();
     this.demo = true;
     this.ecran = 'lagon';
@@ -617,16 +810,23 @@ class Partie {
 
   /** Quitte le menu et donne les commandes au joueur. duel : le rival défié ; rien pour un contre-la-montre. */
   lancer(duel = null) {
+    this.finVersus();
     this.duel = this.appris && rival(duel) ? duel : null;
     this.fondu();
     this.demo = false;
     this.ecran = 'jeu';
+    this.entrerEnCourse();
+    if (this.appris) this.recommencer(); else this.commencerEcole();
+  }
+
+  /** Range les menus et montre la course. */
+  entrerEnCourse() {
     el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = el.rivaux.hidden = true;
+    if (el.versus) el.versus.hidden = true;
     if (el.garage) el.garage.hidden = true;
     this.porterTenue();
     el.hud.hidden = false;
     this.sons.demarrer();
-    if (this.appris) this.recommencer(); else this.commencerEcole();
   }
 
   /** Ramène Nao sur la ligne de départ et remet la course à zéro. */
@@ -663,6 +863,12 @@ class Partie {
     const defie = !this.demo && this.duel && this.parcours ? rival(this.duel) : null;
     this.rival = defie && this.parcours[defie.id] && this.rivaux.ouvert(defie.id) ? defie : null;
     this.suivi = this.rival ? this.parcours[this.rival.id] : this.fantomeRecord;
+    // En 1 contre 1, celui qu'on poursuit est l'autre joueur, dans sa propre robe : pas de course enregistrée, il nage en direct.
+    if (this.enVersus) {
+      const lui = this.versus.lui;
+      this.rival = { id: 'ami', nom: this.versus.nomLui, robe: trouver('robe', lui && lui.robe) || ROBES[0] };
+      this.suivi = null; this.versusFete = false;
+    }
     this.rivalArrive = false; this.duelSuivant = null;
     if (el.nomRival) {
       el.nomRival.hidden = true;
@@ -752,6 +958,7 @@ class Partie {
         this.etat = 'course';
         m.armerDepart();
         if (!this.demo) { this.dire('GO !', 'or', 0.9, 'grand'); this.sons.bip(true); this.sons.depart(); }
+        this.versusGo = performance.now();
       }
       return;
     }
@@ -770,6 +977,7 @@ class Partie {
       this.suivreProgres();
       this.suivreAnneaux();
       if (!this.demo) this.suivreElans();
+      if (this.enVersus && this.tics % 6 === 0) this.versus.image(this.temps, m.pos.x, m.pos.y, m.pos.z, m.yaw, m.pitch, this.visuel.roulis, this.progres);
       if (this.tics % 6 === 0 && !this.demo) this.enregistrement.push([+m.pos.x.toFixed(2), +m.pos.y.toFixed(2), +m.pos.z.toFixed(2), Math.round(m.yaw), Math.round(m.pitch), Math.round(this.visuel.roulis)]);
       return;
     }
@@ -908,7 +1116,7 @@ class Partie {
     const defi = this.auto ? null : this.defis.finir(this.chiffres(), avant);
     if (gain && defi && defi.prime > 0) { gain.total += defi.prime; gain.lignes.push(['Défi', defi.prime]); }
     // Le duel : il suffit d'arriver avant le rival ; la prime est payée à la première victoire, et le suivant s'ouvre.
-    const duel = !this.auto && this.rival ? this.rivaux.juger(this.rival.id, this.temps, this.suivi.temps) : null;
+    const duel = !this.auto && this.rival && !this.enVersus ? this.rivaux.juger(this.rival.id, this.temps, this.suivi.temps) : null;
     if (gain && duel && duel.prime > 0) { gain.total += duel.prime; gain.lignes.push(['Duel', duel.prime]); }
     if (gain) this.garage.gagner(gain.total);
     if (el.arriveeGain) {
@@ -957,6 +1165,7 @@ class Partie {
       else el.arriveeSuite.textContent = 'Tu bats encore ' + nom + ', ' + de + '.';
     }
     el.rejouer.textContent = bouton;
+    el.rejouer.disabled = false;
     el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ')
       + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Chaîne ×' + this.chaineMax
       + (defi && !defi.reussi ? ' · ' + defi.texte : this.nouveauRecord ? '' : ' · Record ' + formatTemps(this.record));
@@ -967,6 +1176,9 @@ class Partie {
     this.noter((c) => { c.finies++; c.temps.push(+this.temps.toFixed(2)); if (c.temps.length > 12) c.temps.shift(); });
     this.rangerCarnet();
     this.afficherPalmares();
+    // Le 1 contre 1 : mon temps part chez l'autre, et la carte dit qui a gagné (tout de suite, ou dès qu'il arrive).
+    // Le chrono officiel ne peut pas être plus court que le temps réellement écoulé depuis le « GO ».
+    if (this.enVersus) { this.versus.finir(Math.max(this.temps, (performance.now() - this.versusGo) / 1000 - 0.05)); this.afficherVerdict(); }
     el.arrivee.hidden = false;
     el.hud.dataset.fin = '1';
     // Séquence de fin : titre, temps qui défile, médailles frappées une à une, coquillages comptés, puis les boutons.
@@ -1213,6 +1425,7 @@ class Partie {
 
   /** L'écart avec le fantôme ou le rival, en secondes : négatif quand on est devant lui. Rien tant qu'il n'y a personne à suivre. */
   ecartFantome() {
+    if (this.enVersus) return this.versus.ecart(this.temps, this.progres);
     if (!this.trace || this.temps < 1) return null;
     const m = this.trace.metres, n = m.length, ici = this.progres;
     if (ici <= m[0] || ici >= m[n - 1]) return null;
@@ -1226,6 +1439,7 @@ class Partie {
   fantome() {
     const f = this.rendu.fantome, rv = this.rendu.rival;
     if (!f || !rv) return;
+    if (this.enVersus) { f.visible = false; this.adversaire(); return; }
     const g = this.suivi, enDuel = !!this.rival;
     const pret = !this.demo && g && g.images && g.images.length > 2;
     if (enDuel && pret && this.etat === 'course' && !this.rivalArrive && this.temps >= g.temps) {
@@ -1248,6 +1462,25 @@ class Partie {
       this.rendu.matFantome.uniforms.uBendPhase.value = this.horloge * 8;
       return;
     }
+    this.poserRival(x, y, z, cap, pente, roulis);
+  }
+
+  /** L'autre joueur du 1 contre 1, là où il nage en ce moment (à un quart de seconde près). */
+  adversaire() {
+    const rv = this.rendu.rival, v = this.versus;
+    const la = !!v.lui && !v.lui.parti && v.lui.fini === null && (this.etat === 'course' || this.etat === 'decompte');
+    rv.visible = la;
+    if (!la) return;
+    const P = this.etat === 'course' ? v.pose(this.temps) : null;
+    if (P) { this.poserRival(P[1], P[2], P[3], P[4], P[5], P[6]); return; }
+    // Avant le départ et tant que rien n'est arrivé : il attend sur la ligne.
+    const d = this.piste.pointA(0), t = this.piste.tangenteA(0);
+    this.poserRival(d.x, d.y, d.z, Math.atan2(-t.x, t.z) / DEG, 0, 0);
+  }
+
+  /** Pose le dauphin d'en face (rival enregistré ou joueur en direct) et règle ce qui le fait vivre. */
+  poserRival(x, y, z, cap, pente, roulis) {
+    const rv = this.rendu.rival;
     // Sur la ligne, le rival se range à côté de Nao ; il rejoint sa vraie trajectoire dans les premières secondes.
     const u = invLerp(2, 8, this.temps), cote = 1.5 * (1 - u * u * (3 - 2 * u));
     x += Math.cos(cap * DEG) * cote; z += Math.sin(cap * DEG) * cote;
@@ -1422,7 +1655,7 @@ class Partie {
     this.ecrire(el.tour, 'TOUR ' + this.tour + '/' + TOURS);
     this.ecrire(el.record, 'Record  ' + formatTemps(this.record));
     const visee = MEDAILLES[medailles(this.record)];
-    this.ecrire(el.objectif, this.rival ? 'Duel  ' + this.rival.nom + ' ' + formatTemps(this.suivi.temps) : visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
+    this.ecrire(el.objectif, this.enVersus ? '1 contre 1  ' + this.rival.nom + (this.versus.manches[0] + this.versus.manches[1] ? '  ' + this.versus.manches[0] + ' – ' + this.versus.manches[1] : '') : this.rival ? 'Duel  ' + this.rival.nom + ' ' + formatTemps(this.suivi.temps) : visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
     if (el.defiSuivi && t >= this.defiProchain) {
       this.defiProchain = t + 0.25;
       const suivi = this.ecole ? { texte: '', etat: '' } : this.defis.suivre(this.chiffres(), medailles(this.record));
@@ -1497,9 +1730,10 @@ class Partie {
       this.cache.barre = cle;
       for (let i = 0; i < TOURS; i++) el.barreTours.children[i].firstChild.style.transform = 'scaleX(' + clamp01(fait - i).toFixed(3) + ')';
     }
-    const suivi = enCourse && this.trace && this.suivi && this.temps < this.suivi.temps;
+    const enDirect = this.enVersus && this.versus.lui && this.versus.lui.fini === null && !this.versus.lui.parti && this.versus.images.length > 0;
+    const suivi = enCourse && (this.enVersus ? enDirect : this.trace && this.suivi && this.temps < this.suivi.temps);
     if (el.barreFantome.hidden !== !suivi) el.barreFantome.hidden = !suivi;
-    if (suivi) el.barreFantome.style.left = (clamp01(this.metresFantome(this.temps) / (L * TOURS)) * 100).toFixed(2) + '%';
+    if (suivi) el.barreFantome.style.left = (clamp01((this.enVersus ? this.versus.metresLui() : this.metresFantome(this.temps)) / (L * TOURS)) * 100).toFixed(2) + '%';
     // L'écart est rafraîchi cinq fois par seconde : assez pour le suivre, pas assez pour qu'il clignote.
     if (this.horloge < this.ecartProchain) return;
     this.ecartProchain = this.horloge + 0.2;

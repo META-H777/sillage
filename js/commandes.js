@@ -111,6 +111,7 @@ export class Commandes {
 
   // ------------------------------------------------------------------ clavier
   toucheBas(e) {
+    if (e.target && e.target.tagName === 'INPUT') return; // on écrit son nom ou un code : ce ne sont pas des commandes
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     if (this.surAction) this.surAction();

@@ -254,6 +254,18 @@
   .pastille { flex: none; width: 0.95em; aspect-ratio: 1; border-radius: 50%; background: var(--robe, var(--lagon)); border: 2px solid var(--ecume); box-shadow: 0 0 8px var(--robe, transparent); }
   #ouvrir-rivaux { display: flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; }
   #rivaux .carte { width: min(520px, 100%); }
+  /* Le 1 contre 1 : deux boutons côte à côte dans la carte de course, puis un panneau pour se trouver. */
+  #duels { display: flex; gap: 8px; align-self: stretch; }
+  #duels .petit { flex: 1 1 0; min-width: 0; padding-left: 8px; padding-right: 8px; white-space: nowrap; }
+  #versus-code { font: 700 clamp(30px, 9vmin, 46px) var(--police); letter-spacing: 0.18em; color: var(--or); text-shadow: 0 2px 14px rgba(255, 200, 90, 0.35); user-select: all; -webkit-user-select: all; }
+  #versus-texte { margin: 0; overflow-wrap: anywhere; }
+  #versus-nom-ligne, #versus-rejoindre { display: flex; align-items: center; gap: 8px; font: 600 clamp(13px, 2.8vmin, 16px) var(--police); }
+  #versus input { flex: 1; min-width: 0; min-height: 40px; font: 600 clamp(15px, 3.2vmin, 18px) var(--police); color: var(--ecume); background: rgba(4, 35, 63, 0.55); border: 1.5px solid var(--verre-bord); border-radius: 999px; padding: 6px 14px; text-align: center; }
+  #versus input:focus-visible { outline: 3px solid var(--or); outline-offset: 2px; }
+  #versus input::placeholder { color: var(--ecume); opacity: 0.45; }
+  #versus-saisie { text-transform: uppercase; letter-spacing: 0.14em; }
+  #versus-rejoindre .petit { width: auto; flex: 0 0 auto; }
+  #versus .gros[disabled] { opacity: 0.6; }
   #rivaux-liste { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(6px, 1.6vmin, 10px); }
   @media (max-aspect-ratio: 6/5) { #rivaux-liste { grid-template-columns: 1fr; } }
   .rival { display: grid; grid-template: "p nom etat" auto "p temps etat" auto / auto 1fr auto; align-items: center; column-gap: 10px; padding: clamp(6px, 1.6vmin, 10px) 12px; text-align: left; color: var(--ecume);
@@ -382,7 +394,10 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
     <p id="palmares">Aucun record pour l'instant</p>
     <p id="lagon-objectif"></p>
     <button class="gros" id="jouer" type="button">Jouer</button>
-    <button class="petit" id="ouvrir-rivaux" type="button"><i class="pastille" aria-hidden="true"></i><span id="rivaux-resume">Duel</span></button>
+    <div id="duels">
+      <button class="petit" id="ouvrir-rivaux" type="button"><i class="pastille" aria-hidden="true"></i><span id="rivaux-resume">Duel</span></button>
+      <button class="petit" id="ouvrir-versus" type="button">1 contre 1</button>
+    </div>
   </div>
 </section>
 
@@ -405,7 +420,7 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
 
 <section id="pause" class="ecran voile" hidden>
   <div class="carte verre">
-    <h2>Pause</h2>
+    <h2 id="pause-titre">Pause</h2>
     <button class="gros" id="reprendre" type="button">Reprendre</button>
     <button class="petit" id="recommencer" type="button">Recommencer la course</button>
     <button class="petit" id="son" type="button" aria-pressed="true">Son : oui</button>
@@ -444,6 +459,19 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
     <p id="rival-texte"></p>
     <button class="gros" id="rival-defier" type="button">Défier</button>
     <button class="lien" id="rivaux-fermer" type="button">Fermer</button>
+  </div>
+</section>
+
+<section id="versus" class="ecran voile" hidden>
+  <div class="carte verre">
+    <div class="etiquette">1 contre 1 · en direct</div>
+    <h2 id="versus-titre">Défie un ami</h2>
+    <p id="versus-texte"></p>
+    <div id="versus-code" hidden></div>
+    <label id="versus-nom-ligne">Ton nom <input id="versus-nom" type="text" maxlength="10" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Nao"></label>
+    <button class="gros" id="versus-action" type="button">Créer un duel</button>
+    <div id="versus-rejoindre"><input id="versus-saisie" type="text" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Code" aria-label="Code du duel"><button class="petit" id="versus-entrer" type="button">Rejoindre</button></div>
+    <button class="lien" id="versus-fermer" type="button">Fermer</button>
   </div>
 </section>
 
