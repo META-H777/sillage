@@ -5,6 +5,7 @@ import { Pilote } from './pilote.js';
 import { Rendu, poser } from './rendu.js';
 import { Commandes } from './commandes.js';
 import { Garage, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
+import { Defis, formatReste } from './defi.js';
 
 const DT = 1 / 60;
 const TOURS = 3;
@@ -16,6 +17,7 @@ const CLE_SON = 'sillage.son';
 const CLE_HALO = 'sillage.halo';
 const CLE_CARNET = 'sillage.carnet';
 const CLE_GARAGE = 'sillage.garage';
+const CLE_DEFI = 'sillage.defi';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
 const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 105 }, { nom: 'argent', titre: 'Argent', temps: 92 }, { nom: 'or', titre: 'Or', temps: 82 }];
@@ -24,9 +26,9 @@ const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } c
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('pause')) {
+if (!document.getElementById('defi')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === 'pause'; sessionStorage.setItem('sillage.rechargee', 'pause'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'defi'; sessionStorage.setItem('sillage.rechargee', 'defi'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -40,6 +42,8 @@ const el = {
   passer: $('passer'), palmares: $('palmares'), revoir: $('revoir'), podium: $('podium'), arriveeSuite: $('arrivee-suite'),
   halo: $('halo'), son2: $('son-2'), lagonObjectif: $('lagon-objectif'), lagonMedailles: $('lagon-medailles'), versLagon: $('vers-lagon'),
   reglages: $('reglages'), ouvrirReglages: $('ouvrir-reglages'), reglagesFermer: $('reglages-fermer'),
+  defi: $('defi'), ouvrirDefi: $('ouvrir-defi'), defiNom: $('defi-nom'), defiTexte: $('defi-texte'), defiGain: $('defi-gain'), defiSerie: $('defi-serie'),
+  defiEtat: $('defi-etat'), defiJouer: $('defi-jouer'), defiFermer: $('defi-fermer'), defiSuivi: $('defi-suivi'),
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
   garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
   garageAction: $('garage-action'), arriveeGain: $('arrivee-gain'), gainTotal: $('gain-total'), gainDetail: $('gain-detail'), versGarage: $('vers-garage'),
@@ -256,6 +260,7 @@ class Partie {
     this.appris = memoire(CLE_APPRIS) === '1';
     this.carnet = lireCarnet();
     // Le Garage : la bourse de coquillages, ce que Nao possède et ce qu'il porte.
+    this.defis = new Defis(() => memoire(CLE_DEFI), (t) => { if (!this.fige) memoire(CLE_DEFI, t); });
     this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medailles(this.record));
     this.rayon = 'robe';
     this.choix = { robe: this.garage.porte.robe, sillage: this.garage.porte.sillage }; // ce qui est regardé dans la vitrine
@@ -300,6 +305,7 @@ class Partie {
       if (angle >= m.T.frontalAngle && !this.demo) {
         this.dire('Choc !', 'rouge', 0.8, 'moyen'); this.sons.choc(); vibrer(60);
         this.chainePrec = 0; this.sons.intensite(0);
+        this.chocs++;
         this.noter((c) => { c.chocs++; });
       }
       r.gerbe(m.pos.x, m.pos.y, m.pos.z, 8, 2.2, 0);
@@ -313,6 +319,7 @@ class Partie {
       r.gerbe(m.pos.x, -0.5, m.pos.z, 22, 2.4, 0);
       if (this.demo) return;
       this.sons.plouf();
+      if (q === 'propre' || q === 'propreVrille') this.propres++;
       if (q === 'propreVrille') this.dire('Vrille + entrée propre  +4 m/s', 'or', 1.3, 'moyen');
       else if (q === 'propre') this.dire('Entrée propre  +2,5 m/s', 'lagon', 1.1, 'moyen');
       else if (q === 'plat') this.dire('À plat !', 'rouge', 0.9, 'moyen');
@@ -344,6 +351,11 @@ class Partie {
       el.bientot.hidden = false;
     }));
     el.bientotFermer.addEventListener('click', () => { el.bientot.hidden = true; });
+    if (el.defi) {
+      el.ouvrirDefi.addEventListener('click', () => { this.afficherDefi(); el.defi.hidden = false; el.defiJouer.focus({ preventScroll: true }); });
+      el.defiFermer.addEventListener('click', () => { el.defi.hidden = true; });
+      el.defiJouer.addEventListener('click', () => this.lancer());
+    }
     // Chaque bouton répond : une petite bulle et une vibration courte.
     document.addEventListener('click', (e) => {
       const b = e.target.closest && e.target.closest('button');
@@ -385,18 +397,18 @@ class Partie {
     el.carnetNouveau.addEventListener('click', () => {
       // Remet l'appareil à neuf pour le testeur suivant : apprentissage, record, fantôme et carnet.
       this.fige = true; // plus rien ne doit être réécrit pendant le rechargement
-      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE, CLE_DEFI].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
       location.reload();
     });
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
-      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden;
+      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden;
       if (e.code === 'KeyP' && !panneau) { if (this.enPause) this.reprendre(); else this.pauser(); return; }
       if (this.fin && !this.fin.fini && e.code !== 'Enter') this.passerFin();
       if (e.code === 'Escape') {
-        if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = true;
+        if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = true;
         else if (this.ecran === 'garage') this.fermerGarage();
         else if (this.enPause) this.reprendre();
         else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon();
@@ -460,6 +472,30 @@ class Partie {
     el.lagonObjectif.textContent = visee ? 'Objectif : ' + visee.titre + ' en ' + formatTemps(visee.temps) : 'Les trois médailles sont à toi';
     el.ouvrirCarnet.hidden = !(this.carnet.jeu > 0);
     this.afficherBourse();
+    this.afficherDefi();
+  }
+
+  // ------------------------------------------------------------------ défi du jour
+  /** Les chiffres de la course en cours, tels que les défis les lisent. */
+  chiffres() {
+    return { anneaux: this.anneauxPasses, chaine: this.chaineMax, chocs: this.chocs, propres: this.propres, meilleurTour: this.tempsTours.length ? Math.min(...this.tempsTours) : Infinity };
+  }
+
+  /** Le panneau Défis du Lagon, et la pastille rouge de son onglet tant que le défi du jour reste à faire. */
+  afficherDefi() {
+    if (!el.defi) return;
+    const d = this.defis.duJour(medailles(this.record));
+    el.ouvrirDefi.classList.toggle('neuf', !d.fait);
+    el.defi.dataset.fait = d.fait ? '1' : '0';
+    el.defiNom.textContent = d.nom;
+    el.defiTexte.textContent = d.texte;
+    el.defiGain.textContent = '+' + d.prime;
+    el.defiSerie.textContent = d.serie > 0
+      ? 'Série de ' + d.serie + (d.serie > 1 ? ' jours' : ' jour') + (d.bonus ? ' : +' + d.bonus + ' compris' : '')
+      : 'Chaque jour de suite ajoute +10, jusqu\'à +50';
+    const demain = 'Nouveau défi dans ' + formatReste(d.reste);
+    el.defiEtat.textContent = d.fait ? 'Réussi, les coquillages sont dans ta bourse. ' + demain + '.' : (d.essai ? 'Ton meilleur essai : ' + d.essai + '. ' : '') + demain + '.';
+    el.defiJouer.textContent = d.fait ? 'Rejouer le récif' : 'Relever le défi';
   }
 
   // ------------------------------------------------------------------ garage
@@ -601,7 +637,7 @@ class Partie {
     this.demo = true;
     this.ecran = 'lagon';
     el.hud.hidden = true;
-    el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = true;
+    el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = true;
     if (el.garage) el.garage.hidden = true;
     el.lagon.hidden = false;
     this.porterTenue();
@@ -614,7 +650,7 @@ class Partie {
     this.fondu();
     this.demo = false;
     this.ecran = 'jeu';
-    el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = true;
+    el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = true;
     if (el.garage) el.garage.hidden = true;
     this.porterTenue();
     el.hud.hidden = false;
@@ -636,6 +672,7 @@ class Partie {
     this.enregistrement = [];
     this.cotes = this.rendu.anneaux.map(() => null);
     this.chaineMax = 0; this.chainePrec = 0; this.anneauxPasses = 0; this.battementPrec = -10;
+    this.chocs = 0; this.propres = 0; this.defiVu = ''; this.defiProchain = 0;
     this.commandes.vider();
     this.cam.pret = false;
     this.cam.face = 0;
@@ -813,6 +850,9 @@ class Partie {
     // Coquillages : un par anneau, une prime d'arrivée, une de record, et chaque médaille payée une fois.
     this.garage.medailles = total;
     const gain = this.auto ? null : gainsCourse({ anneaux: this.anneauxPasses, nouveauRecord: this.nouveauRecord, medaillesAvant: avant, medaillesApres: total });
+    // Le défi du jour : payé une fois, le jour où il est réussi dans une course finie.
+    const defi = this.auto ? null : this.defis.finir(this.chiffres(), avant);
+    if (gain && defi && defi.prime > 0) { gain.total += defi.prime; gain.lignes.push(['Défi', defi.prime]); }
     if (gain) this.garage.gagner(gain.total);
     if (el.arriveeGain) {
       el.arriveeGain.hidden = !gain;
@@ -842,13 +882,14 @@ class Partie {
     el.arriveeSuite.textContent = suivante
       ? suivante.titre + ' : il te manque ' + (this.record - suivante.temps).toFixed(2).replace('.', ',') + ' s'
       : 'Les trois médailles sont à toi. Bats ton fantôme !';
+    if (defi && defi.reussi && !defi.deja) el.arriveeSuite.textContent = defi.texte;
     el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ')
       + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Chaîne ×' + this.chaineMax
-      + (this.nouveauRecord ? '' : ' · Record ' + formatTemps(this.record));
+      + (defi && !defi.reussi ? ' · ' + defi.texte : this.nouveauRecord ? '' : ' · Record ' + formatTemps(this.record));
     this.message.jusqua = 0;
     this.qualite.jusqua = 0;
     this.sons.guide(0);
-    if (gagnees > 0 || this.nouveauRecord) this.sons.reussi();
+    if (gagnees > 0 || this.nouveauRecord || (defi && defi.prime > 0)) this.sons.reussi();
     this.noter((c) => { c.finies++; c.temps.push(+this.temps.toFixed(2)); if (c.temps.length > 12) c.temps.shift(); });
     this.rangerCarnet();
     this.afficherPalmares();
@@ -865,7 +906,7 @@ class Partie {
       tGain, duree: tSuite + 0.3,
     };
     // Nao fête : une vrille s'il y a une médaille de plus ou un record, et une gerbe d'étoiles ou de bulles.
-    this.fete = { debut: this.horloge + 0.45, vrille: total > avant || this.nouveauRecord, gerbe: false };
+    this.fete = { debut: this.horloge + 0.45, vrille: total > avant || this.nouveauRecord || !!(defi && defi.prime > 0), gerbe: false };
     let sansAnimation = false;
     try { sansAnimation = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { /* vieux navigateur */ }
     if (sansAnimation) this.passerFin(true);
@@ -1201,6 +1242,16 @@ class Partie {
     this.ecrire(el.record, 'Record  ' + formatTemps(this.record));
     const visee = MEDAILLES[medailles(this.record)];
     this.ecrire(el.objectif, visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
+    if (el.defiSuivi && t >= this.defiProchain) {
+      this.defiProchain = t + 0.25;
+      const suivi = this.ecole ? { texte: '', etat: '' } : this.defis.suivre(this.chiffres(), medailles(this.record));
+      if (suivi.texte + suivi.etat !== this.defiVu) {
+        // Le moment où la condition est remplie se fête d'un mot : il ne reste qu'à finir la course.
+        if (suivi.etat === 'bon' && this.defiVu && !this.auto && this.etat === 'course') { this.dire('Défi tenu : finis la course !', 'or', 1.6, 'moyen'); this.sons.reussi(); }
+        this.defiVu = suivi.texte + suivi.etat;
+        el.defiSuivi.textContent = suivi.texte; el.defiSuivi.dataset.etat = suivi.etat;
+      }
+    }
     this.lecon();
     this.ecrire(el.vitesse, m.vitesseMonde.toFixed(1).replace('.', ',') + ' m/s');
     el.passage.style.opacity = t < this.passage.jusqua ? 1 : 0;
