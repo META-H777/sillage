@@ -584,13 +584,16 @@ class Partie {
     }
     r.placerOmbre(x, y, z);
 
-    // Bulles dans le sillage
+    // Sillage : deux filets de bulles partent des pointes de la queue, plus denses avec la vitesse et la chaîne.
     if (!m.airborne && this.etat !== 'decompte') {
-      this.bulles += Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 14 : 5 + m.chain) * dt;
+      this.bulles += Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 26 : 11 + m.chain * 1.5) * dt;
       const f = m.avant({});
+      const cx = Math.cos(yaw * DEG), cz = Math.sin(yaw * DEG); // travers de Nao
       while (this.bulles >= 1) {
         this.bulles -= 1;
-        r.emettre(x - f.x * 1.25 + (Math.random() - 0.5) * 0.3, y - f.y * 1.25 + (Math.random() - 0.5) * 0.3, z - f.z * 1.25 + (Math.random() - 0.5) * 0.3, 0, 0.2, 0, 0.025 + Math.random() * 0.045, 0.9 + Math.random() * 0.7, 0);
+        const cote = (Math.random() < 0.5 ? -1 : 1) * (0.2 + Math.random() * 0.22), gros = Math.random() < 0.05;
+        r.emettre(x - f.x * 1.3 + cx * cote + (Math.random() - 0.5) * 0.16, y - f.y * 1.3 + (Math.random() - 0.5) * 0.2, z - f.z * 1.3 + cz * cote + (Math.random() - 0.5) * 0.16,
+          cx * cote * 0.5, 0.15, cz * cote * 0.5, gros ? 0.07 + Math.random() * 0.03 : 0.02 + Math.random() * 0.04, 1.1 + Math.random() * 1.1, 0);
       }
     }
 

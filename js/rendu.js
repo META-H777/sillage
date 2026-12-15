@@ -12,7 +12,7 @@ const brute = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBCol
 const SOLEIL = new THREE.Vector3(-Math.cos(16 * DEG) * Math.sin(100 * DEG), Math.sin(16 * DEG), Math.cos(16 * DEG) * Math.cos(100 * DEG)).normalize();
 
 const AMB = {
-  eauHaut: brute(0.21, 0.46, 0.62), eauBas: brute(0.05, 0.13, 0.34),
+  eauHaut: brute(0.20, 0.47, 0.58), eauBas: brute(0.05, 0.17, 0.34),
   airHaut: brute(0.78, 0.70, 0.86), airBas: brute(0.52, 0.38, 0.42),
 };
 
@@ -21,12 +21,12 @@ const U = {
   uTemps: { value: 0 },
   uAmbHaut: { value: AMB.eauHaut.clone() },
   uAmbBas: { value: AMB.eauBas.clone() },
-  uEauClaire: { value: peinte(0.08, 0.60, 0.76) },
-  uEauProfonde: { value: peinte(0.01, 0.10, 0.30) },
+  uEauClaire: { value: peinte(0.05, 0.62, 0.72) },
+  uEauProfonde: { value: peinte(0.01, 0.20, 0.44) },
   uBrumeAir: { value: peinte(0.98, 0.66, 0.50) },
-  uBrume: { value: new THREE.Vector2(0.025, 0.0035) },
+  uBrume: { value: new THREE.Vector2(0.023, 0.0035) },
   uSoleilDir: { value: SOLEIL },
-  uSoleilCouleur: { value: peinte(1, 0.87, 0.68).multiplyScalar(1.1) },
+  uSoleilCouleur: { value: peinte(1, 0.88, 0.66).multiplyScalar(1.05) },
 };
 
 const COMMUN = /* glsl */`
@@ -34,6 +34,14 @@ uniform float uTemps;
 uniform vec3 uAmbHaut; uniform vec3 uAmbBas; uniform vec3 uEauClaire; uniform vec3 uEauProfonde; uniform vec3 uBrumeAir;
 uniform vec2 uBrume; uniform vec3 uSoleilDir; uniform vec3 uSoleilCouleur;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
+
+// Étalonnage final : couleurs plus saturées, hautes lumières qui s'arrondissent au lieu de brûler.
+vec3 etalonner(vec3 c) {
+  c = max(c, vec3(0.0));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(mix(vec3(l), c, 1.24), vec3(0.0));
+  return c * (1.0 + c * 0.2) / (1.0 + c * 0.5) * 1.06;
+}
 
 // Réseau de caustiques : lignes claires là où une somme de sinus déformés passe par zéro.
 float caustiques(vec2 p, float t) {
@@ -88,7 +96,7 @@ vec3 eclairer(vec3 albedo, vec3 n, vec3 pos, vec3 V, float caust, float rim) {
   vec3 amb = mix(uAmbBas, uAmbHaut, n.y * 0.5 + 0.5);
   vec3 c = albedo * (amb + uSoleilCouleur * ndl * att);
   float k = caustiques(pos.xz + pos.y * 0.3, uTemps);
-  c += albedo * k * caust * sous * exp(pos.y * 0.09) * sat(n.y * 1.3 + 0.15) * vec3(1.7, 1.3, 0.65);
+  c += albedo * k * caust * sous * exp(pos.y * 0.085) * sat(n.y * 1.3 + 0.15) * vec3(1.7, 1.3, 0.6);
   float f = 1.0 - sat(dot(n, V));
   c += rim * f * f * f * uAmbHaut;
   // Liseré chaud du côté du soleil couchant.
@@ -140,7 +148,7 @@ void main() {
 
 const SURFACE_FS = /* glsl */`
 uniform sampler2D map; uniform vec3 uTeinte; uniform vec3 uEmission;
-uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite;
+uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite; uniform float uTranslu;
 varying vec3 vPos; varying vec4 vCol; varying vec2 vUv; varying vec3 vNor; varying vec3 vTeinte;
 ${COMMUN}
 void main() {
@@ -160,9 +168,19 @@ void main() {
   #ifdef TEXTURE
     albedo *= texture2D(map, vUv).rgb;
   #endif
+  #ifdef FOND
+    // Rides du sable : de fines vagues sombres, seulement là où le fond est sableux.
+    float rides = sin(vPos.x * 5.2 + sin(vPos.z * 1.3) * 1.9 + vPos.z * 1.2) * 0.5 + 0.5;
+    albedo *= 1.0 - vCol.a * 0.13 * smoothstep(0.25, 0.95, rides);
+  #endif
   vec3 c = eclairer(albedo, n, vPos, V, uCaust, uRim) + uEmission;
+  #ifdef SOUPLE
+    // Les lames laissent passer la lumière : elles s'allument à contre-jour.
+    vec3 Lt = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8));
+    c += albedo * uTranslu * (0.3 + 0.7 * sat(-dot(V, Lt))) * uSoleilCouleur * exp(vPos.y * 0.04);
+  #endif
   c = brume(c, vPos);
-  gl_FragColor = vec4(c, uOpacite);
+  gl_FragColor = vec4(etalonner(c), uOpacite);
   #include <colorspace_fragment>
 }`;
 
@@ -173,6 +191,7 @@ function surface(o = {}) {
   if (o.lisse) defines.LISSE = 1;
   if (o.ondule) defines.ONDULE = 1;
   if (o.souple) defines.SOUPLE = 1;
+  if (o.fond) defines.FOND = 1;
   return new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -184,6 +203,7 @@ function surface(o = {}) {
       uRim: { value: o.rim ?? 0.3 },
       uLisse: { value: o.lisse ?? 0 },
       uOpacite: { value: o.opacite ?? 1 },
+      uTranslu: { value: o.translu ?? 0 },
       uBendAmp: { value: 0 }, uBendPhase: { value: 0 },
       uSway: { value: o.souple || 0 },
     },
@@ -234,6 +254,8 @@ function geometrie(tab) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(tab.positions, 3));
   g.setAttribute('couleur', new THREE.BufferAttribute(tab.couleurs, 4, true));
+  if (tab.normales) g.setAttribute('normal', new THREE.BufferAttribute(tab.normales, 3));
+  if (tab.indices) g.setIndex(new THREE.BufferAttribute(tab.indices, 1));
   g.computeBoundingSphere();
   return g;
 }
@@ -297,7 +319,7 @@ export class Rendu {
             float bandes = sin(h * 46.0 + sin(dir.x * 5.0 + dir.z * 3.0) * 1.3);
             c += vec3(0.25, 0.08, 0.10) * smoothstep(0.55, 0.95, bandes) * sat(1.0 - abs(h - 0.16) * 6.0);
           }
-          gl_FragColor = vec4(c, 1.0);
+          gl_FragColor = vec4(etalonner(c), 1.0);
           #include <colorspace_fragment>
         }`,
       side: THREE.BackSide, depthTest: false, depthWrite: false,
@@ -309,11 +331,18 @@ export class Rendu {
     // Décor fabriqué par le code
     const decor = construireDecor(this.piste);
     this.triangles = decor.triangles;
-    const matFond = surface({ couleur: true, caust: 0.95, rim: 0 });
+    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true });
     const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
     const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true });
     const matRoche = surface({ couleur: true, caust: 0.5, rim: 0.2 });
     decor.dalles.forEach((d) => scene.add(new THREE.Mesh(geometrie(d), matFond)));
+    // Coin de beauté : formes lisses (roches moussues, coraux) et grandes lames de varech.
+    this.beaute = new THREE.Group();
+    this.beaute.add(
+      new THREE.Mesh(geometrie(decor.beaute.solide), surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1 })),
+      new THREE.Mesh(geometrie(decor.beaute.lames), surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true })),
+    );
+    scene.add(this.beaute);
     scene.add(new THREE.Mesh(geometrie(decor.arches), matRoche));
     this.secteurs = decor.secteurs.map((s) => {
       const groupe = new THREE.Group();
@@ -361,7 +390,7 @@ export class Rendu {
             a = mix(0.72, 0.96, fresnel);
           }
           c = brume(c, vPos);
-          gl_FragColor = vec4(c, a);
+          gl_FragColor = vec4(etalonner(c), a);
           #include <colorspace_fragment>
         }`,
       side: THREE.DoubleSide,
@@ -404,7 +433,7 @@ export class Rendu {
     const pos = [], uv = [], ph = [];
     let s = 5;
     const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    const n = 34;
+    const n = 44;
     for (let i = 0; i < n; i++) {
       const p = this.piste.pointA((i + rnd()) * this.piste.longueur / n);
       const tx = p.x + (rnd() - 0.5) * 16, tz = p.z + (rnd() - 0.5) * 16;
@@ -422,22 +451,41 @@ export class Rendu {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setAttribute('aPhase', new THREE.Float32BufferAttribute(ph, 1));
-    const m = new THREE.Mesh(g, additif(tex, peinte(0.8, 1, 0.9).multiplyScalar(0.2), { scint: 0.55 }));
+    const m = new THREE.Mesh(g, additif(tex, peinte(1, 0.97, 0.78).multiplyScalar(0.11), { scint: 0.5 }));
     m.renderOrder = 10;
     this.rayons = m;
     this.scene.add(m);
   }
 
+  /** Anneaux de course : un boudin de verre irisé, comme une grande bulle, cerclé de petites bulles qui montent. */
   construireAnneaux() {
+    const haut = new THREE.Vector3(0, 1, 0);
     this.anneaux = listeAnneaux(this.piste).map((a) => {
       const or = a.depart;
-      const g = new THREE.TorusGeometry(a.rayon, or ? 0.28 : 0.2, 8, or ? 40 : 32);
-      const mat = surface({
-        teinte: or ? peinte(1, 0.85, 0.4) : peinte(0.5, 0.95, 1),
-        emission: or ? brute(1.3, 0.9, 0.25) : brute(0.35, 1.1, 1.3), caust: 0, rim: 0.6,
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { ...U, uVif: { value: 1 }, uBase: { value: or ? peinte(1, 0.84, 0.42) : peinte(0.55, 0.95, 1) } },
+        vertexShader: /* glsl */`
+          varying vec3 vPos; varying vec3 vNor; varying vec2 vUv;
+          void main() {
+            vec4 ws = modelMatrix * vec4(position, 1.0);
+            vPos = ws.xyz; vNor = mat3(modelMatrix) * normal; vUv = uv;
+            gl_Position = projectionMatrix * viewMatrix * ws;
+          }`,
+        fragmentShader: /* glsl */`
+          uniform float uVif; uniform vec3 uBase;
+          varying vec3 vPos; varying vec3 vNor; varying vec2 vUv;
+          ${COMMUN}
+          void main() {
+            vec3 V = normalize(cameraPosition - vPos);
+            float f = 1.0 - abs(dot(normalize(vNor), V));
+            vec3 arc = 0.5 + 0.5 * cos(6.2831 * (vUv.x * 2.0 + f * 0.9 + uTemps * 0.12 + vec3(0.0, 0.33, 0.67)));
+            vec3 c = mix(uBase, arc, 0.42) * (0.3 + 0.9 * f * f) + vec3(1.0) * pow(f, 5.0) * 0.45;
+            gl_FragColor = vec4(etalonner(brume(c * uVif, vPos)), 1.0);
+            #include <colorspace_fragment>
+          }`,
       });
-      const anneau = new THREE.Mesh(g, mat);
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(a.rayon, or ? 0.5 : 0.42, 6, 32), new THREE.MeshBasicMaterial({
+      const anneau = new THREE.Mesh(new THREE.TorusGeometry(a.rayon, or ? 0.3 : 0.23, 12, or ? 56 : 44), mat);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(a.rayon, or ? 0.56 : 0.46, 6, 32), new THREE.MeshBasicMaterial({
         color: or ? peinte(1, 0.8, 0.3) : peinte(0.3, 0.9, 1), transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false,
       }));
       halo.renderOrder = 11;
@@ -446,7 +494,10 @@ export class Rendu {
       groupe.position.set(a.p.x, a.p.y, a.p.z);
       groupe.lookAt(a.p.x + a.t.x, a.p.y + a.t.y, a.p.z + a.t.z);
       this.scene.add(groupe);
-      return { ...a, groupe, mat, halo, pulse: 0, base: mat.uniforms.uEmission.value.clone() };
+      // Deux directions dans le plan de l'anneau, pour y semer des bulles.
+      const t = new THREE.Vector3(a.t.x, a.t.y, a.t.z).normalize();
+      const u = new THREE.Vector3().crossVectors(t, haut).normalize(), v = new THREE.Vector3().crossVectors(u, t);
+      return { ...a, groupe, mat, halo, pulse: 0, u, v, bulles: 0 };
     });
   }
 
@@ -625,7 +676,7 @@ export class Rendu {
         ${COMMUN}
         void main() {
           vec3 c = vC * (uAmbHaut * 1.4 + uSoleilCouleur * 0.5 * exp(vPos.y * 0.05));
-          gl_FragColor = vec4(brume(c, vPos), 1.0);
+          gl_FragColor = vec4(etalonner(brume(c, vPos)), 1.0);
           #include <colorspace_fragment>
         }`,
       side: THREE.DoubleSide,
@@ -636,7 +687,7 @@ export class Rendu {
 
   /** Bulles et gouttes : une réserve de points animés un par un. */
   construireParticules() {
-    const n = 220;
+    const n = 720;
     const g = new THREE.BufferGeometry();
     const pos = new Float32Array(n * 3).fill(-999), info = new Float32Array(n * 2);
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -826,8 +877,19 @@ export class Rendu {
       const sc = 1 + a.pulse * 0.3;
       a.groupe.scale.set(sc, sc, sc);
       const vif = i === prochainAnneau ? 1.15 + 0.35 * Math.sin(this.temps * 6) : 0.55;
-      a.mat.uniforms.uEmission.value.copy(a.base).multiplyScalar(vif + a.pulse * 2);
+      a.mat.uniforms.uVif.value = vif + a.pulse * 2;
       a.halo.material.opacity = (i === prochainAnneau ? 0.16 : 0.06) + a.pulse * 0.4;
+      // De petites bulles se détachent du prochain anneau (et, plus rarement, du suivant).
+      const suivant = i === (prochainAnneau + 1) % this.anneaux.length;
+      if (sous && (i === prochainAnneau || suivant)) {
+        a.bulles += dt * (suivant ? 9 : 26);
+        while (a.bulles >= 1) {
+          a.bulles -= 1;
+          const an = Math.random() * 6.283, cx = Math.cos(an) * a.rayon, sx = Math.sin(an) * a.rayon;
+          this.emettre(a.p.x + a.u.x * cx + a.v.x * sx, a.p.y + a.u.y * cx + a.v.y * sx, a.p.z + a.u.z * cx + a.v.z * sx,
+            (Math.random() - 0.5) * 0.3, 0.15, (Math.random() - 0.5) * 0.3, 0.03 + Math.random() * 0.07, 1.1 + Math.random() * 0.9, 0);
+        }
+      }
     }
     this.majParticules(dt);
     this.renderer.render(this.scene, this.camera);

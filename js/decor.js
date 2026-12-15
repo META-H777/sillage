@@ -3,6 +3,10 @@
 // ce fichier produit des tableaux de sommets, que rendu.js transforme en maillages.
 import { clamp01, lerp, smoothstep } from './nage.js';
 import { hauteur, distPiste, dansOvale, distRaccourci, ARCHES, bruit, R, L, RACCOURCI_X } from './recif.js';
+import { Maillage, rocherMoussu, tubesLisses, domeLisse, doigtsLisses, varech } from './beaute.js';
+
+/** Le « coin de beauté » : les premiers mètres après le départ, décorés avec les formes lisses. */
+export const ZONE_BEAUTE = 42;
 
 export const SECTEURS = 12;
 
@@ -18,9 +22,9 @@ function alea(graine) {
 }
 
 // Palette (couleurs peintes, converties par le shader)
-const SABLE = [0.86, 0.76, 0.54];
-const ROCHE = [0.25, 0.28, 0.46];
-const RECIF_CLAIR = [0.80, 0.46, 0.50];
+const SABLE = [0.88, 0.78, 0.56];
+const ROCHE = [0.15, 0.19, 0.33];
+const RECIF_CLAIR = [0.46, 0.36, 0.50];
 const ROCHE_AIR = [0.62, 0.52, 0.50];
 const MOUSSE = [0.46, 0.66, 0.36];
 const CORAUX = [[1.00, 0.45, 0.30], [1.00, 0.36, 0.62], [0.66, 0.40, 0.95], [1.00, 0.72, 0.22], [0.98, 0.55, 0.75], [0.35, 0.80, 0.85]];
@@ -286,42 +290,88 @@ function arche(b, a, rng) {
 }
 
 // ------------------------------------------------------------------ fond
-function couleurFond(x, z, h, pente, rng) {
+/** Couleur du fond en un point, et part de sable (pour dessiner les rides). Aucune part de hasard : le fond est lisse. */
+function couleurFond(x, z, h, pente) {
   const d = distPiste(x, z);
   const n = bruit(x * 0.35 + 3.1, z * 0.35 + 8.7);
-  let c;
+  const fin = bruit(x * 1.3 + 20, z * 1.3 + 5);
+  let c, sable = 0;
   if (h > -0.15) {
     c = mix(ROCHE_AIR, MOUSSE, clamp01((1 - pente) * 1.2) * smoothstep(0.1, 0.9, h) * (0.4 + n));
   } else {
-    const sable = clamp01(1 - pente * 2.2) * (1 - smoothstep(-9.5, -7.0, h));
-    const roche = mix(ROCHE, RECIF_CLAIR, smoothstep(-6.5, -1.0, h) * (0.55 + n * 0.6));
-    c = mix(roche, mix(SABLE, [0.95, 0.86, 0.62], n), Math.max(sable, distRaccourci(x, z) < 2.6 && h < -7 ? 0.8 : 0));
+    sable = clamp01(1 - pente * 2.2) * (1 - smoothstep(-9.5, -7.0, h));
+    let roche = mix(ROCHE, RECIF_CLAIR, smoothstep(-6.5, -1.0, h) * (0.55 + n * 0.6));
+    // Mousse sur les replats de roche, comme sur les blocs.
+    roche = mix(roche, [0.30, 0.50, 0.16], clamp01(1.15 - pente * 1.1) * smoothstep(0.35, 0.7, fin) * 0.85);
+    sable = Math.max(sable, distRaccourci(x, z) < 2.6 && h < -7 ? 0.8 : 0);
+    c = mix(roche, mix(SABLE, [0.96, 0.87, 0.64], n), sable);
     if (!dansOvale(x, z) && d > 20) c = mix(c, [0.16, 0.22, 0.42], smoothstep(20, 40, d));
   }
-  return ton(c, 0.9 + rng() * 0.2);
+  return { c: ton(c, 0.93 + fin * 0.14), sable };
 }
 
-function fond(rng) {
-  // Maille de 1,6 m, découpée en dalles pour que le navigateur n'affiche que celles qui sont à l'écran.
+function fond() {
+  // Maille de 1,6 m aux sommets partagés (relief lisse), découpée en dalles pour n'afficher que celles à l'écran.
   const pas = 1.6, x0 = -100, x1 = 100, z0 = -62, z1 = 62;
   const nx = Math.round((x1 - x0) / pas), nz = Math.round((z1 - z0) / pas);
   const dallesX = 5, dallesZ = 3;
-  const dalles = Array.from({ length: dallesX * dallesZ }, () => new Constructeur());
+  const dalles = Array.from({ length: dallesX * dallesZ }, () => ({ m: new Maillage(), vus: new Map() }));
   const H = (i, j) => hauteur(x0 + i * pas, z0 + j * pas);
+  const sommet = (dalle, i, j) => {
+    const cle = j * (nx + 1) + i;
+    let k = dalle.vus.get(cle);
+    if (k === undefined) {
+      const x = x0 + i * pas, z = z0 + j * pas, h = H(i, j);
+      const pente = clamp01(Math.hypot(H(i + 1, j) - H(i - 1, j), H(i, j + 1) - H(i, j - 1)) / (2 * pas) * 0.6);
+      const f = couleurFond(x, z, h, pente);
+      k = dalle.m.sommet(x, h, z, f.c, f.sable);
+      dalle.vus.set(cle, k);
+    }
+    return k;
+  };
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
-      const xa = x0 + i * pas, za = z0 + j * pas, xb = xa + pas, zb = za + pas;
-      const h00 = H(i, j), h10 = H(i + 1, j), h01 = H(i, j + 1), h11 = H(i + 1, j + 1);
-      const b = dalles[Math.min(dallesZ - 1, Math.floor(j / nz * dallesZ)) * dallesX + Math.min(dallesX - 1, Math.floor(i / nx * dallesX))];
-      const A = [xa, h00, za], B = [xb, h10, za], C = [xb, h11, zb], D = [xa, h01, zb];
-      const dessous = [xa + pas / 2, Math.min(h00, h10, h01, h11) - 5, za + pas / 2];
-      const pente1 = clamp01(Math.hypot(h10 - h00, h11 - h10) / pas * 0.6);
-      const pente2 = clamp01(Math.hypot(h11 - h01, h01 - h00) / pas * 0.6);
-      b.triI(A, B, C, dessous, couleurFond(xa + pas * 0.66, za + pas * 0.33, (h00 + h10 + h11) / 3, pente1, rng));
-      b.triI(A, C, D, dessous, couleurFond(xa + pas * 0.33, za + pas * 0.66, (h00 + h11 + h01) / 3, pente2, rng));
+      const d = dalles[Math.min(dallesZ - 1, Math.floor(j / nz * dallesZ)) * dallesX + Math.min(dallesX - 1, Math.floor(i / nx * dallesX))];
+      const A = sommet(d, i, j), B = sommet(d, i + 1, j), C = sommet(d, i + 1, j + 1), D = sommet(d, i, j + 1);
+      d.m.tri(A, C, B);
+      d.m.tri(A, D, C);
     }
   }
-  return dalles.map((d) => d.tableaux());
+  return dalles.map((d) => d.m.tableaux());
+}
+
+// ------------------------------------------------------------------ coin de beauté
+const TUBES = [[1.0, 0.50, 0.14], [1.0, 0.34, 0.58], [0.62, 0.36, 0.96], [1.0, 0.78, 0.22]];
+const DOIGTS = [[0.62, 0.30, 0.90], [0.98, 0.40, 0.62], [0.30, 0.78, 0.84]];
+const DOMES = [[0.95, 0.62, 0.22], [0.90, 0.42, 0.50], [0.52, 0.70, 0.30]];
+
+/** Compose le décor des premiers mètres comme sur la planche de référence : la piste de sable reste nue,
+    les coraux bas la bordent, puis viennent les blocs moussus, et le varech ferme le cadre. */
+function coinDeBeaute(piste, rng) {
+  const solide = new Maillage(), lames = new Maillage();
+  const poses = [];
+  const libre = (x, z, r) => poses.every((q) => Math.hypot(q.x - x, q.z - z) > q.r + r);
+  const semer = (essais, dmin, dmax, rayon, pose) => {
+    for (let e = 0; e < essais; e++) {
+      const s = ((-5 + rng() * (ZONE_BEAUTE + 9)) % piste.longueur + piste.longueur) % piste.longueur;
+      const p = piste.pointA(s), t = piste.tangenteA(s), tl = Math.hypot(t.x, t.z) || 1;
+      const d = (dmin + rng() * (dmax - dmin)) * (rng() < 0.5 ? -1 : 1);
+      const x = p.x - t.z / tl * d, z = p.z + t.x / tl * d;
+      if (distPiste(x, z) < dmin - 0.3) continue;
+      const y = hauteur(x, z);
+      if (y > -1.6) continue;
+      const r = rayon();
+      if (!libre(x, z, r * 0.8)) continue;
+      if (pose(x, y, z, r) !== false) poses.push({ x, z, r: r * 0.8 });
+    }
+  };
+  semer(46, 5.6, 12.6, () => 1.0 + rng() * 1.5, (x, y, z, r) => rocherMoussu(solide, x, y, z, r, rng));
+  semer(230, 5.0, 12.8, () => 0.8, (x, y, z) => { if (y > -4.5) return false; varech(lames, x, y, z, rng, -0.6); });
+  semer(90, 3.6, 9.0, () => 1.0 + rng() * 0.9, (x, y, z, r) => tubesLisses(solide, x, y, z, r, rng, TUBES[Math.floor(rng() * TUBES.length)]));
+  semer(30, 3.6, 10, () => 0.4 + rng() * 0.5, (x, y, z, r) => domeLisse(solide, x, y - 0.05, z, r, rng, DOMES[Math.floor(rng() * DOMES.length)]));
+  semer(44, 3.5, 9.0, () => 0.6 + rng() * 0.6, (x, y, z, r) => doigtsLisses(solide, x, y, z, r, rng, DOIGTS[Math.floor(rng() * DOIGTS.length)]));
+  semer(70, 3.4, 8.0, () => 0.28 + rng() * 0.4, (x, y, z, r) => rocherMoussu(solide, x, y, z, r, rng));
+  return { solide, lames };
 }
 
 // ------------------------------------------------------------------ assemblage
@@ -341,7 +391,9 @@ export function construireDecor(piste) {
     const y = hauteur(x, z);
     if (y > -0.9) continue;
     const raccourci = distRaccourci(x, z) < 5.5;
-    const sec = secteurDe(x, Math.min(y, -4), z);
+    const sPiste = piste.projeter({ x, y: Math.min(y, -4), z });
+    const sec = secteurs[Math.min(SECTEURS - 1, Math.floor(sPiste / piste.longueur * SECTEURS))];
+    const beaute = sPiste < ZONE_BEAUTE + 4 || sPiste > piste.longueur - 5;
     const r = rng();
     if (raccourci) {
       if (distRaccourci(x, z) > 1.6 && r < 0.5) herbe(sec.souple, x, y, z, 0.8 + rng() * 0.6, rng);
@@ -352,6 +404,11 @@ export function construireDecor(piste) {
       if (r < 0.30) herbe(sec.souple, x, y, z, 0.7 + rng() * 0.5, rng);
       else if (r < 0.42) galet(sec.solide, x, y, z, 0.12 + rng() * 0.2, rng, [0.22, 0.24, 0.36]);
       else if (r < 0.47) etoile(sec.solide, x, y, z, 0.8 + rng() * 0.6, rng, rng() < 0.5 ? [1.0, 0.45, 0.25] : [0.95, 0.3, 0.4]);
+      continue;
+    }
+    if (beaute) {
+      // Coin de beauté : seules les herbes de l'ancien décor restent ; le reste est posé par coinDeBeaute().
+      if (r < 0.2) herbe(sec.souple, x, y, z, 1 + rng() * 0.6, rng);
       continue;
     }
     const s = lerp(0.8, 1.9, clamp01((d - 3.2) / 8)) * (0.75 + rng() * 0.5);
@@ -385,12 +442,13 @@ export function construireDecor(piste) {
   const arches = new Constructeur();
   ARCHES.forEach((a) => arche(arches, a, rng));
 
-  let triangles = arches.triangles;
-  const dalles = fond(rng);
-  dalles.forEach((d) => { triangles += d.positions.length / 9; });
+  const coin = coinDeBeaute(piste, alea(41));
+  let triangles = arches.triangles + coin.solide.triangles + coin.lames.triangles;
+  const dalles = fond();
+  dalles.forEach((d) => { triangles += d.indices.length / 3; });
   const sortie = secteurs.map((s) => {
     triangles += s.solide.triangles + s.souple.triangles;
     return { solide: s.solide.tableaux(), souple: s.souple.tableaux(), coraux: s.coraux, rochers: s.rochers };
   });
-  return { dalles, secteurs: sortie, arches: arches.tableaux(), triangles };
+  return { dalles, secteurs: sortie, arches: arches.tableaux(), beaute: { solide: coin.solide.tableaux(), lames: coin.lames.tableaux(), triangles: coin.solide.triangles + coin.lames.triangles }, triangles };
 }
