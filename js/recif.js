@@ -49,9 +49,9 @@ export const dansOvale = (x, z) => distSegment(x, z, -L / 2, 0, L / 2, 0) < R;
 export const distRaccourci = (x, z) => distSegment(x, z, RACCOURCI_X, R - 4, RACCOURCI_X, -R + 4);
 
 // La Galerie des Lucioles : un canyon caché dans la paroi sud, derrière un rideau de varech. On y entre en biais depuis
-// le chenal, on la suit sur 40 m, on en ressort juste avant le dernier virage. Plus longue que la ligne sud (76 m contre 66),
+// le chenal, on la suit sur 40 m, on en ressort juste avant le dernier virage. Plus longue que la ligne sud (75 m contre 66),
 // mais une veine de courant la parcourt et trois perles y attendent.
-export const GALERIE = [[-33, -21.5], [-20, -34], [20, -34], [33, -21.5]];
+export const GALERIE = [[-33, -21.5], [-23.5, -30.6], [-15, -34], [15, -34], [23.5, -30.6], [33, -21.5]];
 export const GALERIE_FOND = -9.5;
 export function distGalerie(x, z) {
   let d = Infinity;
@@ -249,13 +249,13 @@ export const COURANT = { x0: -18, x1: 22, y0: -10.5, y1: -5.5, z0: R - 4, z1: R 
 
 // ------------------------------------------------------------------ veines de courant
 // Des rubans d'eau vive, étroits (1,5 m de rayon) et sinueux, à l'écart de la trajectoire : qui s'y glisse est emporté
-// à 6,5 m/s de plus. Chacune est décrite par quelques points de passage (abscisse, écart de côté, profondeur), l'écart
+// à 7,5 m/s de plus. Chacune est décrite par quelques points de passage (abscisse, écart de côté, profondeur), l'écart
 // étant positif vers l'extérieur du circuit ; celle de la galerie est donnée directement dans le monde.
-export const VEINE = { rayon: 1.5, force: 6.5, pas: 0.8 };
+export const VEINE = { rayon: 1.5, force: 7.5, pas: 0.8 };
 const TRACE_VEINES = [
   { nom: 'Corde du départ', piste: [[15, -3.3, -7.9], [22, -4.1, -8.8], [30, -3.9, -9.2], [37, -3.1, -8.7], [42, -3.0, -8.4]] },
   { nom: 'Veine de l\'arche', piste: [[103, 3.4, -8.9], [112, 4.3, -8.2], [122, 4.5, -7.6], [131, 3.6, -8.1], [138, 3.0, -8.6]] },
-  { nom: 'Veine des lucioles', monde: [[-26, -7.7, -28.4], [-21.5, -7.6, -32.2], [-15, -7.9, -34.3], [-8, -7.4, -33.5], [-1, -7.9, -34.5], [6, -7.3, -33.5], [13, -7.8, -34.4], [20.5, -7.6, -32.9], [25.5, -7.7, -28.9]] },
+  { nom: 'Veine des lucioles', monde: [[-27, -7.7, -27.2], [-22.5, -7.6, -31.2], [-15, -7.9, -34.0], [-8, -7.4, -33.5], [-1, -7.9, -34.5], [6, -7.3, -33.5], [13, -7.8, -34.2]] },
   { nom: 'Dernière corde', piste: [[227, -3.2, -8.9], [234, -4.0, -9.5], [242, -3.9, -9.6], [248, -3.3, -9.2], [251.5, -3.2, -9.0]] },
 ];
 
@@ -365,7 +365,8 @@ export const MONDE = {
     est décalé de côté et en hauteur (la trajectoire y passe encore, mais plus au centre), pour que le tour ondule. */
 const DECALAGES = [[0, 0], [1.7, 0.5], [-1.5, -0.7], [1.2, 0.8], [-1.8, 0.4], [1.6, -0.6], [-1.3, 0.3], [0.9, 0.2], [-1.0, 0.3], [1.5, -0.5]];
 export const ELAN_ANNEAU = 1;   // m/s gagnés en passant un grand anneau
-export const ELAN_PERLE = 3;    // m/s gagnés en passant une perle
+export const ELAN_PERLE = 4;    // m/s gagnés en passant une perle
+export const GLISSE_PERLE = 1.2; // secondes de glisse qui suivent (l'eau freine deux fois moins) : c'est elle qui fait la différence
 export function anneaux(piste) {
   const liste = [];
   for (let i = 0; i < 10; i++) {
@@ -387,8 +388,8 @@ const TRACE_PERLES = [
   { nom: 'au bout de la veine de l\'arche', piste: [141.5, 2.9, -8.7] },
   { nom: 'dans le raccourci', monde: [RACCOURCI_X, -6.6, 0], vers: [0, 0, -1] },
   { nom: 'en plein saut', piste: [190, 0, 1.9] },
-  { nom: 'dans la galerie, à l\'entrée', veine: [2, 0.27] },
-  { nom: 'dans la galerie, au milieu', veine: [2, 0.52] },
+  { nom: 'dans la galerie, à l\'entrée', veine: [2, 0.36] },
+  { nom: 'dans la galerie, au milieu', veine: [2, 0.56] },
   { nom: 'dans la galerie, à la sortie', veine: [2, 0.76] },
   { nom: 'au bout de la dernière corde', piste: [0.8, -3.0, -8.8] },
 ];

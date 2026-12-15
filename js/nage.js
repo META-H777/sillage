@@ -1,4 +1,5 @@
-// SILLAGE - la nage de Nao. Portage fidèle du moteur du prototype (réglages du GDD V1).
+// SILLAGE - la nage de Nao. Parti du moteur du prototype (GDD V1), réglé depuis pour un pilotage nerveux :
+// plus de vitesse, un cap vif, et une trajectoire qui dérape quand on tourne fort.
 // Repère : x à gauche du cap nord, y vers le haut, z vers le nord. Lacet positif = virage à droite.
 // Une seule équation de vitesse : dv/dt = poussée - traînée * v².
 
@@ -7,30 +8,33 @@ export const DEG = Math.PI / 180;
 /** Tous les réglages de nage, au même endroit. On règle ici, jamais dans le code. */
 export const REGLAGES = {
   // Nage
-  thrust: 6, dragSwim: 0.122, dragGlide: 0.04,
-  surfaceDragMul: 1.6, surfaceDepth: 0.6, brakeDragMul: 4, turnDragMul: 1.8,
-  yawRateLow: 130, yawRateHigh: 75, yawSpeedLow: 6, yawSpeedHigh: 13,
-  pitchRate: 100, pitchLimit: 60, glideYawMul: 0.7, maxSpeed: 15,
+  thrust: 7, dragSwim: 0.08, dragGlide: 0.03,
+  surfaceDragMul: 1.6, surfaceDepth: 0.6, brakeDragMul: 4, turnDragMul: 1.6,
+  yawRateLow: 150, yawRateHigh: 95, yawSpeedLow: 7, yawSpeedHigh: 18,
+  pitchRate: 110, pitchLimit: 60, glideYawMul: 0.7, maxSpeed: 22,
+  // Adhérence : la trajectoire suit le nez avec un retard qui grandit avec la vitesse (1/grip secondes).
+  // À fond et braqué, Nao dérape vers l'extérieur ; le dérapage freine (slipDrag × sin² de l'angle de dérive).
+  gripLow: 9, gripHigh: 3.4, gripSpeedLow: 8, gripSpeedHigh: 17, slipDrag: 5,
   autoLevelDelay: 0.6, autoLevelRate: 60,
   // Battement
   beatPeriod: 0.6, perfectWindow: 0.07, goodWindow: 0.14,
-  impulsePerfect: 2.6, impulseGood: 2.0, impulseMiss: 1.4,
+  impulsePerfect: 3.0, impulseGood: 2.0, impulseMiss: 0.7,
   costPerfect: 3, costGood: 4, costMiss: 5, minKickInterval: 0.3, impulseSpread: 0.1,
   // Chaîne : chaque battement parfait d'affilée renforce les suivants (+4 % par cran, 8 crans au plus).
   // Un battement raté, un rythme abandonné ou un choc de face la remet à zéro ; un saut la met en attente.
-  chainStep: 0.04, chainMax: 8,
+  chainStep: 0.055, chainMax: 8,
   // Souffle
   breathCapacity: 100, breathDrain: 2.5, spinCost: 8, breathAlert: 25, emptySpeedCap: 4, breatheDepth: 0.3,
   // Saut
   minJumpSpeed: 6, minJumpPitch: 15, gravity: 9.81, airPitchRate: 90, airAutoAlignRate: 45,
   cleanEntryAngle: 15, okEntryAngle: 40, cleanEntryBonus: 2.5, spinEntryBonus: 4,
-  okEntryKeep: 0.9, flatEntryKeep: 0.65, boostDragMul: 0.5, boostDuration: 1.5,
+  okEntryKeep: 0.85, flatEntryKeep: 0.55, boostDragMul: 0.5, boostDuration: 1.5,
   // Vrille
   spinDuration: 0.45, spinCooldown: 1.2, spinPerfectWindow: 0.06, spinGoodWindow: 0.12,
   spinPerfectBonus: 3, spinGoodBonus: 1.5, spinYawMul: 0.5, spinRadiusMul: 0.7,
   // Collisions
   radius: 0.45, grazeAngle: 8, glanceAngle: 30, frontalAngle: 60,
-  glanceLoss: 0.15, frontalLoss: 0.6, stunDuration: 0.4, collisionCooldown: 0.3,
+  glanceLoss: 0.22, frontalLoss: 0.7, stunDuration: 0.5, collisionCooldown: 0.3,
   // Courants
   currentBlend: 0.3,
 };
@@ -62,6 +66,9 @@ export class Moteur {
     this._dir = { x: 0, y: 0, z: 0 };
     this._hit = { nx: 0, ny: 1, nz: 0, distance: 0 };
     this._cible = { x: 0, y: 0, z: 0 };
+    this._nez = { x: 0, y: 0, z: 0 };
+    this.route = { x: 0, y: 0, z: 1 }; // direction réelle du déplacement dans l'eau : elle court après le nez
+    this.derive = 0;                   // angle entre le nez et la route, en degrés ; positif quand le nez est à droite de la route
     this.reset(0, 0, 0, 0);
   }
 
@@ -81,10 +88,13 @@ export class Moteur {
     return out;
   }
 
+  /** Cap de la route réelle (degrés) : celui du nez quand rien ne dérape. */
+  get capRoute() { return this.airborne ? this.yaw : Math.atan2(-this.route.x, this.route.z) / DEG; }
+
   /** Vitesse réelle dans le monde, courant compris. */
   get vitesseMonde() {
     if (this.airborne) return Math.hypot(this.airVel.x, this.airVel.y, this.airVel.z);
-    const f = this.avant(this._dir);
+    const f = this.route;
     return Math.hypot(f.x * this.speed + this.courant.x, f.y * this.speed + this.courant.y, f.z * this.speed + this.courant.z);
   }
 
@@ -111,6 +121,8 @@ export class Moteur {
     this.spinBonusUsed = true;
     this.spinInAir = false;
     this.airSpinDone = false;
+    this.avant(this.route);
+    this.derive = 0;
   }
 
   /** Au signal du départ : un battement posé pile sur le « GO » est jugé parfait. */
@@ -155,12 +167,21 @@ export class Moteur {
     }
     this.pitch = clamp(this.pitch, -T.pitchLimit, T.pitchLimit);
 
+    // Route : elle rejoint le nez d'autant plus lentement qu'on va vite. Entre les deux, Nao dérape.
+    const nez = this.avant(this._nez), r = this.route;
+    const tenue = 1 - Math.exp(-lerp(T.gripLow, T.gripHigh, invLerp(T.gripSpeedLow, T.gripSpeedHigh, this.speed)) * dt);
+    r.x += (nez.x - r.x) * tenue; r.y += (nez.y - r.y) * tenue; r.z += (nez.z - r.z) * tenue;
+    const rl = Math.hypot(r.x, r.y, r.z) || 1;
+    r.x /= rl; r.y /= rl; r.z /= rl;
+    const aligne = clamp(nez.x * r.x + nez.y * r.y + nez.z * r.z, -1, 1);
+    this.derive = Math.acos(aligne) / DEG * (r.x * nez.z - r.z * nez.x >= 0 ? 1 : -1);
+
     // Vitesse : dv/dt = T - c v²
     let drag = this.gliding ? T.dragGlide : T.dragSwim;
     const thrust = (this.gliding || this.braking || sonne) ? 0 : T.thrust;
     if (this.braking) drag = T.dragSwim * T.brakeDragMul;
     const lock = Math.abs(sx);
-    drag *= 1 + (T.turnDragMul - 1) * lock * lock;
+    drag *= 1 + (T.turnDragMul - 1) * lock * lock + T.slipDrag * (1 - aligne * aligne);
     if (this.pos.y > -T.surfaceDepth) drag *= T.surfaceDragMul;
     if (this.boost) drag *= T.boostDragMul;
 
@@ -187,7 +208,7 @@ export class Moteur {
     this.courant.y += (cible.y - this.courant.y) * k;
     this.courant.z += (cible.z - this.courant.z) * k;
 
-    const f = this.avant(this._dir);
+    const f = this.route;
     this.deplacer((f.x * this.speed + this.courant.x) * dt, (f.y * this.speed + this.courant.y) * dt, (f.z * this.speed + this.courant.z) * dt);
 
     // Surface
@@ -195,7 +216,7 @@ export class Moteur {
     if (this.pos.y > 0) {
       if (this.speed >= T.minJumpSpeed && this.pitch >= T.minJumpPitch && !sonne) {
         this.airborne = true;
-        const g = this.avant(this._dir);
+        const g = this.route;
         this.airVel.x = g.x * this.speed + this.courant.x;
         this.airVel.y = g.y * this.speed + this.courant.y;
         this.airVel.z = g.z * this.speed + this.courant.z;
@@ -252,6 +273,7 @@ export class Moteur {
       this.courant.x = this.courant.y = this.courant.z = 0;
       this.noPitchInputTime = 0;
       this.spinInAir = false;
+      this.avant(this.route); this.derive = 0;
       this.emettre('entree', qualite);
     }
   }
@@ -359,8 +381,12 @@ export class Moteur {
     if (sonne > 0) this.stunUntil = Math.max(this.stunUntil, this.clock + sonne);
   }
 
-  /** Un élan offert (l'esquive réussie) : il se libère comme celui d'un battement. */
-  elan(gain) { this.pendingImpulse += gain; }
+  /** Un élan offert (esquive, anneau, perle) : il se libère comme celui d'un battement. « glisse » : secondes pendant
+      lesquelles l'eau freine deux fois moins, comme après une entrée propre. */
+  elan(gain, glisse = 0) {
+    this.pendingImpulse += gain;
+    if (glisse > 0) this.boostUntil = Math.max(this.boostUntil, this.clock + glisse);
+  }
 
   choc(angle, hit) {
     const T = this.T;
@@ -389,5 +415,6 @@ export class Moteur {
   orienter(d) {
     this.yaw = Math.atan2(-d.x, d.z) / DEG;
     this.pitch = clamp(Math.asin(clamp(d.y, -1, 1)) / DEG, -this.T.pitchLimit, this.T.pitchLimit);
+    this.avant(this.route); this.derive = 0; // la paroi recale la route sur le nez
   }
 }

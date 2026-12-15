@@ -673,6 +673,7 @@ export class Rendu {
     this.construireFleches();
     this.construireCourant();
     this.construirePlancton();
+    this.construireFilets();
     this.construireParticules();
     // Veines de courant, perles et lucioles (js/elans.js) : elles puisent dans la réserve de particules.
     this.elans = new Elans(THREE, scene, U, COMMUN, this.piste, (...a) => this.emettre(...a));
@@ -855,6 +856,63 @@ export class Rendu {
     m.frustumCulled = false;
     m.renderOrder = 12;
     this.scene.add(m);
+  }
+
+  /** Traits de vitesse : de fins rubans d'eau autour de la caméra, qui s'étirent le long de la route quand Nao file. */
+  construireFilets() {
+    const n = 260, pos = new Float32Array(n * 12), bout = new Float32Array(n * 4), cote = new Float32Array(n * 4), idx = [];
+    let s = 11;
+    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < n; i++) {
+      const x = rnd() * 20, y = rnd() * 10, z = rnd() * 20;
+      for (let k = 0; k < 4; k++) { pos.set([x, y, z], i * 12 + k * 3); bout[i * 4 + k] = k >> 1; cote[i * 4 + k] = k % 2 ? 1 : -1; }
+      idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('bout', new THREE.BufferAttribute(bout, 1));
+    g.setAttribute('cote', new THREE.BufferAttribute(cote, 1));
+    g.setIndex(idx);
+    this.filets = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      uniforms: { uElan: { value: new THREE.Vector3() }, uForce: { value: 0 } },
+      vertexShader: /* glsl */`
+        attribute float bout; attribute float cote; uniform vec3 uElan; uniform float uForce; varying float vA;
+        void main() {
+          vec3 boite = vec3(20.0, 10.0, 20.0);
+          vec3 p = mod(position - cameraPosition + boite * 0.5, boite) - boite * 0.5 + cameraPosition;
+          float sousLEau = step(p.y, -0.1) * step(cameraPosition.y, 0.0);
+          // Le ruban va de la tête (p) à la queue, restée en arrière ; il fait toujours face à la caméra.
+          vec4 a = viewMatrix * vec4(p, 1.0), b = viewMatrix * vec4(p - uElan, 1.0);
+          vec2 sens = b.xy / max(0.2, -b.z) - a.xy / max(0.2, -a.z);
+          sens = normalize(sens + vec2(0.00001, 0.0));
+          vec4 mv = mix(a, b, bout);
+          mv.xy += vec2(-sens.y, sens.x) * cote * 0.02 * (1.0 - 0.8 * bout);
+          gl_Position = projectionMatrix * mv;
+          float d = -a.z;
+          vA = (1.0 - bout) * smoothstep(0.8, 2.5, d) * smoothstep(11.0, 6.0, d) * sousLEau * uForce;
+        }`,
+      fragmentShader: /* glsl */`
+        varying float vA;
+        void main() {
+          gl_FragColor = vec4(vec3(0.82, 1.0, 1.0) * vA, 1.0);
+          #include <colorspace_fragment>
+        }`,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    this.filets.frustumCulled = false;
+    this.filets.renderOrder = 13;
+    this.filets.visible = false;
+    this.scene.add(this.filets);
+  }
+
+  /** route : direction du déplacement ; force : 0 (rien) à 1 (traits longs et nets). */
+  filer(route, force) {
+    const f = this.filets;
+    f.visible = force > 0.01;
+    if (!f.visible) return;
+    const long = 0.5 + 2.6 * force;
+    f.material.uniforms.uElan.value.set(route.x * long, route.y * long, route.z * long);
+    f.material.uniforms.uForce.value = force;
   }
 
   /** Particules en suspension autour de la caméra : elles donnent la sensation de vitesse. */

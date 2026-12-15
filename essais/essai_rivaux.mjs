@@ -52,8 +52,8 @@ for (const [nom, texte, attendu] of [
 verifier('quatre rivaux, du plus lent au plus rapide', RIVAUX.length === 4 && RIVAUX.every((x, k) => k === 0 || x.vise < RIVAUX[k - 1].vise));
 verifier('les primes montent avec la difficulté', RIVAUX.every((x, k) => k === 0 || x.prime > RIVAUX[k - 1].prime));
 verifier('chacun a un nom, une devise et une robe complète', RIVAUX.every((x) => x.nom && x.devise && ['dos', 'dosFonce', 'ventre', 'flamme', 'iris', 'irisFonce'].every((c) => Array.isArray(x.robe[c]) && x.robe[c].length === 3) && ['lueur', 'motif', 'brillance'].every((c) => typeof x.robe[c] === 'number')));
-// Repères : bronze 1:45, argent 1:32, or 1:22 (voir MEDAILLES dans js/main.js).
-verifier('le premier est plus lent que le bronze, le dernier plus rapide que l\'or', pim.vise > 105 && maia.vise < 105 && maia.vise > 92 && kai.vise < 92 && kai.vise > 82 && orage.vise < 82);
+// Repères : bronze 1:22, argent 1:10, or 1:00 (voir MEDAILLES dans js/main.js).
+verifier('le premier est plus lent que le bronze, le dernier plus rapide que l\'or', pim.vise > 82 && maia.vise < 82 && maia.vise > 70 && kai.vise < 70 && kai.vise > 60 && orage.vise < 60);
 
 // Les courses enregistrées
 const courses = JSON.parse(readFileSync(new URL('../modeles/rivaux.json', import.meta.url), 'utf8'));

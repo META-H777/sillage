@@ -1,4 +1,4 @@
-// SILLAGE - contrôle de la nage sans affichage : mêmes mesures que le contrôle du prototype d'origine.
+// SILLAGE - contrôle de la nage sans affichage. Entre parenthèses : les valeurs du réglage nerveux (décembre 2026).
 // Usage : node Web/essais/essai_nage.mjs
 import { Moteur, REGLAGES, commandesVides } from '../js/nage.js';
 import { Piste, MONDE, hauteur, distance, anneaux } from '../js/recif.js';
@@ -7,13 +7,13 @@ import { Pilote } from '../js/pilote.js';
 const DT = 1 / 60;
 const f = (v) => v.toFixed(2);
 
-const SANS_CHAINE = { ...REGLAGES, chainStep: 0 }; // les mesures du GDD V1 datent d'avant la chaîne
+const SANS_CHAINE = { ...REGLAGES, chainStep: 0 }; // les mesures de base se font sans la chaîne
 function libre(T = SANS_CHAINE) { const m = new Moteur(T); m.reset(0, -6, 0, 0); return m; }
 
 // Croisière
 let m = libre();
 for (let i = 0; i < 60 * 12; i++) { m.pas(commandesVides(), DT); m.breath = 100; m.pos.y = -6; }
-console.log('croisière', f(m.speed), '(attendu 7,01)');
+console.log('croisière', f(m.speed), '(réglage nerveux : 9,35)');
 
 // Glisse : 1 s puis 3 s
 {
@@ -21,7 +21,7 @@ console.log('croisière', f(m.speed), '(attendu 7,01)');
   for (let i = 0; i < 60; i++) { m.pas(c, DT); m.breath = 100; }
   const a = m.speed;
   for (let i = 0; i < 120; i++) { m.pas(c, DT); m.breath = 100; }
-  console.log('glisse 1 s', f(a), '(5,47)  3 s', f(m.speed), '(3,80)');
+  console.log('glisse 1 s', f(a), '(7,30)  3 s', f(m.speed), '(5,07)');
 }
 
 // Sprint : battements à intervalle fixe
@@ -37,19 +37,19 @@ function sprint(intervalle, T) {
   }
   return somme / n;
 }
-console.log('sprint parfait', f(sprint(0.6)), '(9,20)  bon', f(sprint(0.7)), '(8,50)  raté', f(sprint(0.85)), '(7,96)');
-console.log('sprint parfait, chaîne pleine', f(sprint(0.6, REGLAGES)), '(attendu 9,80)');
+console.log('sprint parfait', f(sprint(0.6)), '(12,23)  bon', f(sprint(0.7)), '(11,07)  raté', f(sprint(0.85)), '(9,89)');
+console.log('sprint parfait, chaîne pleine', f(sprint(0.6, REGLAGES)), '(13,30)');
 
 // Saut : sortie à 8 m/s, 30° de pente
 {
-  const mm = libre(); mm.pos.y = -0.2; mm.speed = 8; mm.pitch = 30; mm.noPitchInputTime = -10;
+  const mm = libre(); mm.pos.y = -0.2; mm.speed = 8; mm.pitch = 30; mm.noPitchInputTime = -10; mm.avant(mm.route);
   let t0 = null, x0 = 0, haut = 0, qualite = '';
   mm.evenements.entree = (q) => { qualite = q; };
   for (let i = 0; i < 600; i++) {
     mm.pas(commandesVides(), DT);
     if (mm.airborne && t0 === null) { t0 = mm.clock; x0 = mm.pos.z; }
     if (mm.airborne) haut = Math.max(haut, mm.pos.y);
-    if (t0 !== null && !mm.airborne) { console.log('saut', f(mm.clock - t0), 's', f(mm.pos.z - x0), 'm', f(haut), 'm', qualite, '(1,03 s / 7,48 m / 1,33 m propre)'); break; }
+    if (t0 !== null && !mm.airborne) { console.log('saut', f(mm.clock - t0), 's', f(mm.pos.z - x0), 'm', f(haut), 'm', qualite, '(0,82 s / 5,60 m / 0,83 m)'); break; }
   }
 }
 

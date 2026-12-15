@@ -291,7 +291,7 @@ export function construireDecor(piste) {
 
   // Les deux bouches de la galerie se cachent derrière un rideau de varech (tiré d'un autre hasard, pour ne rien déranger).
   const rideau = alea(97);
-  for (const [a, b] of [[GALERIE[0], GALERIE[1]], [GALERIE[3], GALERIE[2]]]) {
+  for (const [a, b] of [[GALERIE[0], GALERIE[1]], [GALERIE[GALERIE.length - 1], GALERIE[GALERIE.length - 2]]]) {
     const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), ux = dx / l, uz = dz / l;
     for (let k = 0; k < 20; k++) {
       const le = 5.0 + (k % 2) * 1.5 + rideau() * 0.6, tr = ((k >> 1) / 9 - 0.5) * 9.4 + (rideau() - 0.5) * 0.5;

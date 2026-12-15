@@ -2,7 +2,7 @@
 // Lancer : node essais/fabriquer_rivaux.mjs          → fait courir chaque rival et écrit modeles/rivaux.json
 //          node essais/fabriquer_rivaux.mjs --essai  → même calcul, sans rien écrire
 import { writeFileSync } from 'node:fs';
-import { Moteur, clamp } from '../js/nage.js';
+import { Moteur, REGLAGES, clamp } from '../js/nage.js';
 import { Piste, MONDE } from '../js/recif.js';
 import { Pilote } from '../js/pilote.js';
 import { RIVAUX } from '../js/rivaux.js';
@@ -11,7 +11,8 @@ const DT = 1 / 60, TOURS = 3;
 
 /** Une course entière du pilote automatique, qui cesse de battre au-dessus de son allure (m/s). */
 export function courir(allure) {
-  const piste = new Piste(), m = new Moteur();
+  // Sans battre, le rival plafonne à 82 % de son allure : c'est en battant qu'il l'atteint.
+  const piste = new Piste(), m = new Moteur({ ...REGLAGES, thrust: Math.min(REGLAGES.thrust, REGLAGES.dragSwim * (allure * 0.82) ** 2) });
   m.monde = MONDE;
   const d0 = piste.pointA(0), t0 = piste.tangenteA(0);
   m.reset(d0.x, d0.y, d0.z, Math.atan2(-t0.x, t0.z) * 180 / Math.PI);

@@ -1,6 +1,6 @@
 // SILLAGE - la partie : boucle de jeu, course, caméra, affichage des infos, sons.
 import { Moteur, commandesVides, clamp, clamp01, lerp, invLerp, deltaAngle, DEG } from './nage.js';
-import { Piste, MONDE, hauteur, distance, veineA, veines, distGalerie, ELAN_ANNEAU, ELAN_PERLE } from './recif.js';
+import { Piste, MONDE, hauteur, distance, veineA, veines, distGalerie, ELAN_ANNEAU, ELAN_PERLE, GLISSE_PERLE } from './recif.js';
 import { Pilote } from './pilote.js';
 import { Rendu, poser } from './rendu.js';
 import { Commandes } from './commandes.js';
@@ -22,9 +22,14 @@ const CLE_GARAGE = 'sillage.garage';
 const CLE_DEFI = 'sillage.defi';
 const CLE_RIVAUX = 'sillage.rivaux';
 const CLE_REQUIN = 'sillage.requin';
+// La nage a changé (plus rapide, avec du dérapage) : les temps d'avant ne se comparent plus. Changer ce numéro
+// efface le record et son fantôme au prochain lancement ; coquillages, garage et rivaux battus restent.
+const CLE_NAGE = 'sillage.nage', NAGE = '2';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
-const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 105 }, { nom: 'argent', titre: 'Argent', temps: 92 }, { nom: 'or', titre: 'Or', temps: 82 }];
+// Bronze : piloter proprement suffit. Argent : il faut tenir le rythme. Or : une seconde de mieux que le pilote parfait
+// sur la ligne (61 s) : le rythme sans faute ne suffit plus, il faut aller chercher veines, perles ou galerie.
+const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 82 }, { nom: 'argent', titre: 'Argent', temps: 70 }, { nom: 'or', titre: 'Or', temps: 60 }];
 const medailles = (t) => (t > 0 ? MEDAILLES.filter((m) => t <= m.temps).length : 0);
 const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* pas de vibreur */ } };
 
@@ -189,6 +194,7 @@ class Sons {
   // Une perle : un tintement clair, plus haut à chaque perle prise dans le même tour. Une veine : un souffle qui s'ouvre.
   perle(rang) { const f = 880 * Math.pow(1.122, Math.min(9, rang)); this.note(f, 0.16, 0.09, 'triangle'); this.note(f * 1.5, 0.28, 0.08, 'sine', 0, 0.06); this.note(f * 2, 0.34, 0.05, 'sine', 0, 0.12); }
   veine() { this.souffle(0.9, 0.22, 3200); this.note(330, 0.5, 0.05, 'sine', 330); }
+  derape() { this.souffle(0.4, 0.12, 2300); }
   secret() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.note(f, 0.32, 0.08, 'triangle', 0, i * 0.08)); }
   // Le requin : deux notes graves qui montent quand il arrive, un claquement sourd s'il mord, un souffle qui file si on l'esquive.
   requin() { [82, 87, 82, 87].forEach((f, i) => this.note(f, 0.34, 0.2, 'sawtooth', 0, i * 0.3)); }
@@ -264,6 +270,10 @@ class Partie {
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
     this.ecran = 'titre';        // titre, lagon, garage, jeu
     this.etat = 'decompte';      // decompte, course, arrivee
+    if (memoire(CLE_NAGE) !== NAGE) {
+      try { localStorage.removeItem(CLE_RECORD); localStorage.removeItem(CLE_FANTOME); } catch (_) { /* rien à effacer */ }
+      memoire(CLE_NAGE, NAGE);
+    }
     this.record = parseFloat(memoire(CLE_RECORD)) || 0;
     this.fantomeRecord = null;
     try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
@@ -968,7 +978,7 @@ class Partie {
       const axe = lx * a.t.x + ly * a.t.y + lz * a.t.z;
       if (!a.prise && this.cotesPerles[i] !== null && Math.sign(axe) !== Math.sign(this.cotesPerles[i]) && Math.abs(axe) < 3 && lx * lx + ly * ly + lz * lz - axe * axe < a.rayon * a.rayon) {
         E.prendre(i);
-        m.elan(ELAN_PERLE);
+        m.elan(ELAN_PERLE, GLISSE_PERLE);
         this.perles++;
         this.dire('Perle  +' + ELAN_PERLE + ' m/s', 'or', 0.9, 'moyen');
         this.sons.perle(this.perlesTour++); vibrer(18);
@@ -1202,7 +1212,7 @@ class Partie {
 
     // Nao : roulis dans les virages, vrille, ondulation calée sur les battements.
     const v = this.visuel;
-    const cibleInclin = m.airborne ? 0 : clamp(-m.yawRate / 130 * 40, -40, 40);
+    const cibleInclin = m.airborne ? 0 : clamp(-m.yawRate / 150 * 46, -46, 46);
     v.inclinaison += (cibleInclin - v.inclinaison) * (1 - Math.exp(-8 * dt));
     v.roulis = v.inclinaison + (m.vrilleEnCours ? -m.spinDir * m.progresVrille * 360 : 0);
     const depuis = m.clock - m.lastKickTime;
@@ -1256,6 +1266,22 @@ class Partie {
         else r.emettre(ex, ey, ez, cx * cote * 0.5, 0.15, cz * cote * 0.5, gros ? 0.07 + Math.random() * 0.03 : 0.02 + Math.random() * 0.04, 1.1 + Math.random() * 1.1, 0);
       }
     }
+
+    // Dérapage : l'eau gicle du flanc qui glisse, et siffle quand ça dérape fort.
+    const derive = Math.abs(m.derive);
+    if (!m.airborne && derive > 6 && m.speed > 8 && this.etat === 'course') {
+      this.ecume = (this.ecume || 0) + (derive - 6) * 6 * dt;
+      const cote = m.derive > 0 ? 1 : -1, cx = Math.cos(yaw * DEG), cz = Math.sin(yaw * DEG);
+      while (this.ecume >= 1) {
+        this.ecume -= 1;
+        const jet = 1.5 + Math.random() * 1.8;
+        r.emettre(x + cx * cote * 0.35, y + (Math.random() - 0.5) * 0.3, z + cz * cote * 0.35, cx * cote * jet, 0.3 + Math.random() * 0.7, cz * cote * jet, 0.03 + Math.random() * 0.05, 0.5 + Math.random() * 0.5, 0);
+      }
+      if (derive > 11 && !this.demo && this.horloge - (this.dernierDerapage || -9) > 0.9) { this.dernierDerapage = this.horloge; this.sons.derape(); }
+    }
+    // Traits de vitesse : ils s'allongent à partir de 11 m/s.
+    const vite = m.airborne ? 0 : invLerp(11, 19, m.vitesseMonde);
+    r.filer(m.route, vite);
 
     this.fantome();
     this.camera(dt, x, y, z);
@@ -1401,19 +1427,20 @@ class Partie {
     const menace = this.requin.actif && this.requin.etat !== 'fuite' && this.etat === 'course' ? 1 : 0;
     c.alerte = c.pret ? (c.alerte || 0) + (menace - (c.alerte || 0)) * (1 - Math.exp(-3.5 * dt)) : 0;
     if (!c.pret) {
-      c.yaw = m.yaw; c.pitch = 0; c.roll = 0; c.dist = DISTANCE; c.fov = 62;
+      c.yaw = m.capRoute; c.pitch = 0; c.roll = 0; c.dist = DISTANCE; c.fov = 60;
       c.vy.v = c.vp.v = c.px.v = c.py.v = c.pz.v = 0;
       voulue(d);
       cam.position.set(d.x, d.y, d.z);
       c.pret = true;
     }
-    c.yaw = amortirAngle(c.yaw, m.yaw, c.vy, 0.18, dt);
+    // La caméra suit la route réelle, pas le nez : quand Nao dérape, on le voit de travers.
+    c.yaw = amortirAngle(c.yaw, m.capRoute, c.vy, 0.16, dt);
     c.pitch = amortirAngle(c.pitch, m.airborne ? -6 : m.pitch * 0.55, c.vp, 0.25, dt);
-    c.dist += ((m.airborne ? DISTANCE_AIR : DISTANCE + 0.9 * c.alerte) - c.dist) * (1 - Math.exp(-4 * dt));
-    const roulis = m.airborne ? 0 : clamp(-m.yawRate / 130 * 10, -10, 10);
+    c.dist += ((m.airborne ? DISTANCE_AIR : DISTANCE + 0.9 * c.alerte + 0.7 * invLerp(12, 21, m.vitesseMonde)) - c.dist) * (1 - Math.exp(-4 * dt));
+    const roulis = m.airborne ? 0 : clamp(-m.yawRate / 150 * 13, -13, 13);
     c.roll += (roulis - c.roll) * (1 - Math.exp(-5 * dt));
     // Le champ s'ouvre avec la vitesse, et encore un peu dans une veine : on sent l'élan.
-    c.fov += (lerp(62, 74, invLerp(7, 13, m.vitesseMonde)) + 7 * invLerp(15, 20, m.vitesseMonde) - c.fov) * (1 - Math.exp(-3 * dt));
+    c.fov += (lerp(60, 76, invLerp(8, 15, m.vitesseMonde)) + 9 * invLerp(16, 23, m.vitesseMonde) - c.fov) * (1 - Math.exp(-3.5 * dt));
 
     voulue(d);
     // La caméra reste du même côté de la surface que le dauphin.
@@ -1489,6 +1516,9 @@ class Partie {
       px += Math.sin(t) * k; py += Math.sin(t * 1.31 + 1) * k; pz += Math.sin(t * 0.83 + 2) * k;
       this.secousse = Math.max(0, this.secousse - dt * 3);
     }
+    // À très grande vitesse, l'image vibre à peine : on sent que ça pousse.
+    const fremit = this.etat === 'course' && !m.airborne ? 0.022 * invLerp(16.5, 24, m.vitesseMonde) : 0;
+    if (fremit > 0) { const t = this.horloge * 53; px += Math.sin(t) * fremit; py += Math.sin(t * 1.37 + 2) * fremit; }
     cam.position.set(px, py, pz);
     cam.up.set(0, 1, 0);
     cam.lookAt(vx, vy, vz);

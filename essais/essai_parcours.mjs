@@ -1,6 +1,6 @@
 // Essai du parcours enrichi : la galerie secrète, les veines de courant, les perles, les anneaux décalés.
 // Lancer : node essais/essai_parcours.mjs
-import { Piste, MONDE, hauteur, hauteurAvant, distance, distGalerie, GALERIE, GALERIE_FOND, veines, veineA, VEINE, perles, anneaux, COURANT, RAYON_PERLE, ELAN_PERLE } from '../js/recif.js';
+import { Piste, MONDE, hauteur, hauteurAvant, distance, distGalerie, GALERIE, GALERIE_FOND, veines, veineA, VEINE, perles, anneaux, COURANT, RAYON_PERLE, ELAN_PERLE, GLISSE_PERLE } from '../js/recif.js';
 import { Moteur, DEG, clamp, deltaAngle, commandesVides } from '../js/nage.js';
 import { Pilote } from '../js/pilote.js';
 
@@ -29,10 +29,13 @@ function nager(depart, cap, vitesse, cibles, { secondes = 14, pres = 2.2, battre
     // Les perles données poussent comme en jeu : un élan à chaque passage.
     elans.forEach((a, i) => {
       const lx = m.pos.x - a.p.x, ly = m.pos.y - a.p.y, lz = m.pos.z - a.p.z, axe = lx * a.t.x + ly * a.t.y + lz * a.t.z;
-      if (cotes[i] !== null && Math.sign(axe) !== Math.sign(cotes[i]) && Math.abs(axe) < 3 && Math.sqrt(Math.max(0, lx * lx + ly * ly + lz * lz - axe * axe)) < a.rayon) m.elan(ELAN_PERLE);
+      if (cotes[i] !== null && Math.sign(axe) !== Math.sign(cotes[i]) && Math.abs(axe) < 3 && Math.sqrt(Math.max(0, lx * lx + ly * ly + lz * lz - axe * axe)) < a.rayon) m.elan(ELAN_PERLE, GLISSE_PERLE);
       cotes[i] = axe;
     });
-    if (Math.hypot(q.x - m.pos.x, q.y - m.pos.y, q.z - m.pos.z) < pres) k++;
+    // Un point est passé quand on le frôle, ou quand on l'a dépassé (à pleine vitesse on ne fait pas demi-tour).
+    const suivant = cibles[k + 1] || { x: q.x + (q.x - (cibles[k - 1] || depart).x), y: q.y, z: q.z + (q.z - (cibles[k - 1] || depart).z) };
+    const depasse = (m.pos.x - q.x) * (suivant.x - q.x) + (m.pos.z - q.z) * (suivant.z - q.z) > 0 && Math.hypot(q.x - m.pos.x, q.y - m.pos.y, q.z - m.pos.z) < 6;
+    if (Math.hypot(q.x - m.pos.x, q.y - m.pos.y, q.z - m.pos.z) < pres || depasse) k++;
   }
   return { m, chocs, atteints: k, temps: t, trace };
 }
@@ -70,9 +73,9 @@ for (let x = -16; x <= 16; x += 1) { let c = -Infinity; for (let z = -31; z <= -
 verifier('une paroi la cache du chenal sur toute sa longueur', creteMin > -1.5, 'crête la plus basse à ' + f(creteMin) + ' m');
 
 // La traverser pour de vrai, depuis le chenal, et comparer à la ligne sud.
-const V = veines(), P = perles(piste), sEntree = piste.projeter({ x: GALERIE[0][0], y: -6.5, z: -18 }), sSortie = piste.projeter({ x: GALERIE[3][0], y: -6.5, z: -18 });
+const V = veines(), P = perles(piste), sEntree = piste.projeter({ x: GALERIE[0][0], y: -6.5, z: -18 }), sSortie = piste.projeter({ x: GALERIE[GALERIE.length - 1][0], y: -6.5, z: -18 });
 const dep = surLaLigne(sEntree - 8);
-const route = [{ x: GALERIE[0][0], y: -7.5, z: GALERIE[0][1] }, ...V[2].pts.filter((_, i) => i % 6 === 0), { x: GALERIE[3][0], y: -7.5, z: GALERIE[3][1] }];
+const route = [{ x: GALERIE[0][0], y: -7.5, z: GALERIE[0][1] }, ...V[2].pts.filter((_, i) => i % 6 === 0), { x: GALERIE[GALERIE.length - 1][0], y: -7.5, z: GALERIE[GALERIE.length - 1][1] }];
 const g = nager(dep, dep.cap, 11, route, { secondes: 20, elans: P });
 verifier('un nageur la traverse sans choc', g.atteints === route.length && g.chocs === 0, g.atteints + ' / ' + route.length + ' points, ' + g.chocs + ' choc(s), ' + f(g.temps) + ' s');
 const pg = P.filter((p) => p.galerie);

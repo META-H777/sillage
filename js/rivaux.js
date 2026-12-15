@@ -1,17 +1,18 @@
 // SILLAGE - les rivaux : quatre jeunes dauphins du récif à battre en duel, l'un après l'autre. Aucun affichage ici.
 // Leur course est enregistrée d'avance (modeles/rivaux.json, fabriqué par essais/fabriquer_rivaux.mjs) : c'est le pilote
-// automatique qui nage à l'allure du rival (« allure », en m/s : au-dessus, il cesse de battre), puis ajusté de quelques
+// automatique qui nage à l'allure du rival (« allure », en m/s : au-dessus, il cesse de battre, et sa poussée est bridée
+// pour qu'il ne la dépasse pas sans battre), puis ajusté de quelques
 // pour cent pour tomber pile sur son temps (« vise », en secondes).
 // Les robes suivent le même format que celles du Garage (voir js/garage.js) et ne s'y vendent pas.
 
 export const RIVAUX = [
-  { id: 'pim', nom: 'Pim', vise: 110, allure: 5, prime: 60, devise: 'Le petit dernier. Il s\'arrête pour regarder les poissons.',
+  { id: 'pim', nom: 'Pim', vise: 96, allure: 7.5, prime: 60, devise: 'Le petit dernier. Il s\'arrête pour regarder les poissons.',
     robe: { dos: [1.0, 0.62, 0.78], dosFonce: [0.86, 0.40, 0.62], ventre: [1.0, 0.95, 0.96], flamme: [1.0, 0.90, 0.70], iris: [0.42, 0.74, 0.30], irisFonce: [0.12, 0.38, 0.14], lueur: 0, motif: 0, brillance: 0 } },
-  { id: 'maia', nom: 'Maïa', vise: 98, allure: 6.5, prime: 100, devise: 'Régulière comme la marée. Elle ne lâche jamais son rythme longtemps.',
+  { id: 'maia', nom: 'Maïa', vise: 80, allure: 9, prime: 100, devise: 'Régulière comme la marée. Elle ne lâche jamais son rythme longtemps.',
     robe: { dos: [0.62, 0.44, 0.86], dosFonce: [0.42, 0.26, 0.70], ventre: [0.96, 0.92, 1.0], flamme: [0.98, 0.78, 1.0], iris: [0.98, 0.62, 0.24], irisFonce: [0.56, 0.24, 0.06], lueur: 0, motif: 0, brillance: 0.1 } },
-  { id: 'kai', nom: 'Kaï', vise: 88, allure: 8, prime: 150, devise: 'Le fonceur du lagon. Il coupe les virages au plus court.',
+  { id: 'kai', nom: 'Kaï', vise: 69.5, allure: 10.5, prime: 150, devise: 'Le fonceur du lagon. Il coupe les virages au plus court.',
     robe: { dos: [0.10, 0.56, 0.95], dosFonce: [0.04, 0.32, 0.74], ventre: [0.90, 0.98, 1.0], flamme: [1.0, 0.88, 0.30], iris: [0.96, 0.80, 0.20], irisFonce: [0.55, 0.36, 0.04], lueur: 0.25, motif: 2, brillance: 0.2 } },
-  { id: 'orage', nom: 'Orage', vise: 80.5, allure: 10.5, prime: 250, devise: 'La légende du récif. Personne ne l\'a vue manquer un battement.',
+  { id: 'orage', nom: 'Orage', vise: 58, allure: 99, prime: 250, devise: 'La légende du récif. Personne ne l\'a vue manquer un battement.',
     robe: { dos: [0.30, 0.33, 0.42], dosFonce: [0.14, 0.16, 0.24], ventre: [0.80, 0.84, 0.92], flamme: [1.0, 0.92, 0.36], iris: [1.0, 0.86, 0.22], irisFonce: [0.60, 0.36, 0.04], lueur: 0.9, motif: 1, brillance: 0.35 } },
 ];
 

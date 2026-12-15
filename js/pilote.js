@@ -1,6 +1,7 @@
 // SILLAGE - pilote automatique : suit la ligne idéale, sprinte en rythme et remonte respirer.
 // Sert aux essais et à la démonstration de l'écran d'accueil.
 import { DEG, clamp, lerp, invLerp, deltaAngle, commandesVides } from './nage.js';
+import { distance } from './recif.js';
 
 export class Pilote {
   constructor(moteur, piste) {
@@ -9,6 +10,17 @@ export class Pilote {
     this.respirerSous = 40;
     this.sprintAuDessus = 48;
     this.sprint = true;
+    this.monte = false; // en route vers la surface
+  }
+
+  /** La voie vers la surface est-elle dégagée ? On sonde la montée, le long de la piste, sur une quinzaine de mètres. */
+  voieLibre(s) {
+    const m = this.m;
+    for (let d = 2; d <= 16; d += 2) {
+      const p = this.piste.pointA(s + d), y = Math.min(0.6, m.pos.y + d * 0.55);
+      if (distance(p.x, y, p.z) < 1.4) return false;
+    }
+    return true;
   }
 
   lire() {
@@ -22,9 +34,12 @@ export class Pilote {
       return c;
     }
     const s = this.piste.projeter(m.pos);
-    const regard = lerp(7, 14, invLerp(5, 12, m.speed));
+    const regard = lerp(7, 16, invLerp(5, 16, m.speed));
     const cible = this.piste.pointA(s + regard);
-    const besoinAir = m.breath < this.respirerSous;
+    // Remonter respirer, mais pas sous une arche : tant qu'il reste du souffle, on attend que la voie soit libre.
+    if (m.breath >= this.respirerSous) this.monte = false;
+    else if (!this.monte && (m.breath < 14 || this.voieLibre(s))) this.monte = true;
+    const besoinAir = this.monte;
     if (besoinAir) cible.y = 3;
 
     const tx = cible.x - m.pos.x, ty = cible.y - m.pos.y, tz = cible.z - m.pos.z;
