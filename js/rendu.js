@@ -153,6 +153,8 @@ const SURFACE_FS = /* glsl */`
 uniform sampler2D map; uniform vec3 uTeinte; uniform vec3 uEmission;
 uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite; uniform float uTranslu;
 uniform sampler2D uGrain; uniform float uGrainF; uniform vec4 uOeil;
+uniform vec3 uDos; uniform vec3 uDosFonce; uniform vec3 uVentre; uniform vec3 uFlamme; uniform vec3 uIris; uniform vec3 uIrisFonce;
+uniform vec3 uRobeFx; // lueur de la flamme, motif (0 uni, 1 points lumineux, 2 rayures), brillance de la peau
 varying vec3 vPos; varying vec4 vCol; varying vec2 vUv; varying vec3 vNor; varying vec3 vTeinte;
 varying vec3 vObj; varying vec3 vNob;
 ${COMMUN}
@@ -160,9 +162,11 @@ ${COMMUN}
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 
 // La robe de Nao, peinte dans le repère du modèle (nez en +Z, dos en +Y) d'après la planche 4 vues :
-// dos pervenche, ventre lavande clair, flamme bleu ciel sur le flanc, grand oeil bleu.
-// Renvoie la couleur ; « brillance » ressort à 1 sur l'oeil, pour le reflet.
-vec3 robeNao(vec3 p, vec3 n, out float oeil) {
+// un dos, un ventre clair, une flamme sur le flanc, un grand oeil. Les couleurs viennent du Garage (js/garage.js) ;
+// la robe d'origine est pervenche, ventre lavande, flamme bleu ciel, oeil bleu.
+// Renvoie la couleur ; « oeil » ressort à 1 sur l'oeil, pour le reflet ; « lueur » là où la robe éclaire d'elle-même.
+float hasard(vec2 c) { return fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 robeNao(vec3 p, vec3 n, out float oeil, out float lueur) {
   float d = (p.z - 0.25) / (p.z > 0.25 ? 0.72 : 1.35);
   float r = 0.28 * sqrt(sat(1.0 - d * d)) + 0.02;         // demi-épaisseur du corps à cet endroit
   float t = (p.y - 0.085) / r;                             // -1 sous le ventre, +1 sur le dos
@@ -170,15 +174,20 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil) {
   float cote = abs(p.x) - r * sqrt(sat(1.2 - t * t));
   float corps = smoothstep(-1.10, -0.94, p.z) * (1.0 - smoothstep(0.015, 0.07, cote)) * (1.0 - smoothstep(1.15, 1.5, t));
 
-  vec3 dos = lin(vec3(0.36, 0.42, 0.78));
-  vec3 c = mix(dos, lin(vec3(0.25, 0.30, 0.66)), smoothstep(0.35, 1.0, n.y) * 0.55 * corps);
+  vec3 dos = lin(uDos), fonce = lin(uDosFonce);
+  vec3 c = mix(dos, fonce, smoothstep(0.35, 1.0, n.y) * 0.55 * corps);
   // Les nageoires foncent vers la pointe.
-  c = mix(c, lin(vec3(0.24, 0.28, 0.62)), (1.0 - corps) * 0.55);
+  c = mix(c, fonce * 0.88, (1.0 - corps) * 0.55);
+  // Rayures : des bandes sombres qui descendent du dos et s'effacent sur le flanc.
+  if (uRobeFx.y > 1.5) {
+    float bande = smoothstep(0.25, 0.75, sin(p.z * 15.0 + t * 1.6 + sin(p.z * 4.0) * 0.8)) * smoothstep(-0.05, 0.75, t) * corps;
+    c = mix(c, fonce * 0.7, bande * 0.8);
+  }
 
   // Ventre : la frontière ondule doucement et remonte sous la gorge.
   float ligne = -0.30 + 0.07 * sin(p.z * 3.4 + 0.5) + 0.22 * smoothstep(0.35, 0.85, p.z);
   float ventre = smoothstep(ligne + 0.13, ligne - 0.10, t + n.y * 0.22) * corps * smoothstep(0.55, 0.15, n.y);
-  c = mix(c, lin(vec3(0.84, 0.86, 0.97)), ventre);
+  c = mix(c, lin(uVentre), ventre);
 
   // Flamme claire sur le flanc, effilée aux deux bouts.
   float u = (p.z + 0.78) / 1.0;
@@ -188,8 +197,19 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil) {
   float flamme = smoothstep(larg, larg * 0.45, abs(t - milieu)) * step(0.0, env) * corps * smoothstep(0.25, 0.55, abs(n.x));
   // Un creux sombre dans la flamme, comme sur la planche.
   float creux = smoothstep(0.10, 0.03, abs(t - milieu - 0.02 - 0.08 * sin(u * 7.0))) * smoothstep(0.30, 0.5, u) * smoothstep(0.85, 0.6, u);
-  c = mix(c, lin(vec3(0.66, 0.86, 1.0)), flamme * (1.0 - ventre) * 0.92);
+  c = mix(c, lin(uFlamme), flamme * (1.0 - ventre) * 0.92);
   c = mix(c, dos, creux * flamme * (1.0 - ventre) * 0.75);
+  lueur = flamme * (1.0 - ventre) * (1.0 - creux * 0.75);
+  // Points lumineux : des grains de lumière semés sur le dos, comme chez les bêtes des grands fonds.
+  if (uRobeFx.y > 0.5 && uRobeFx.y < 1.5) {
+    vec2 g = vec2(p.z * 11.0, t * 3.2 + sign(p.x) * 7.0);
+    vec2 cellule = floor(g), dans = fract(g) - 0.5;
+    float h = hasard(cellule);
+    float point = smoothstep(0.26, 0.10, length(dans + (vec2(hasard(cellule + 3.1), hasard(cellule + 7.7)) - 0.5) * 0.4)) * step(0.45, h);
+    point *= corps * (1.0 - ventre) * (1.0 - flamme) * smoothstep(-0.2, 0.3, t);
+    c = mix(c, lin(uFlamme), point * 0.8);
+    lueur = max(lueur, point * (0.6 + 0.4 * sin(uTemps * 2.2 + h * 40.0)));
+  }
 
   // L'oeil : blanc, iris bleu lagon, pupille marine, cerné de sombre.
   oeil = 0.0;
@@ -206,7 +226,7 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil) {
     vec3 o = lin(vec3(0.97, 0.98, 1.0)) * (0.82 + 0.18 * smoothstep(-0.9, 0.6, e.y));
     vec2 ir = e - vec2(0.12, -0.02);
     float ri = length(ir);
-    vec3 iris = mix(lin(vec3(0.10, 0.62, 0.92)), lin(vec3(0.03, 0.22, 0.55)), smoothstep(0.15, 0.72, ri + ir.y * 0.25));
+    vec3 iris = mix(lin(uIris), lin(uIrisFonce), smoothstep(0.15, 0.72, ri + ir.y * 0.25));
     o = mix(o, iris, smoothstep(0.74, 0.68, ri));
     o = mix(o, lin(vec3(0.02, 0.04, 0.12)), smoothstep(0.40, 0.34, ri));
     // Cerne sombre autour de l'oeil, plus épais en haut (la paupière).
@@ -216,6 +236,7 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil) {
     o += vec3(1.0) * (smoothstep(0.17, 0.10, length(ir - vec2(-0.20, 0.24))) + 0.7 * smoothstep(0.09, 0.05, length(ir - vec2(0.22, -0.22))));
     c = mix(c, o, bord);
     oeil = bord;
+    lueur *= 1.0 - bord;
   }
   return c;
 }
@@ -237,9 +258,9 @@ void main() {
   #ifdef TEXTURE
     albedo *= texture2D(map, vUv).rgb;
   #endif
-  float oeil = 0.0;
+  float oeil = 0.0, lueur = 0.0;
   #ifdef NAO
-    albedo *= robeNao(vObj, normalize(vNob), oeil);
+    albedo *= robeNao(vObj, normalize(vNob), oeil, lueur);
   #endif
   #ifdef GRAIN
     // Grain des matières : de larges touches de pinceau, un grain fin, quelques pores sombres.
@@ -261,7 +282,8 @@ void main() {
     // Peau mouillée : un reflet net du côté de la lumière, plus vif sur l'oeil.
     vec3 Lb = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8));
     float ref = pow(sat(dot(n, normalize(Lb + V))), mix(46.0, 120.0, oeil));
-    c += uSoleilCouleur * ref * mix(0.30, 0.9, oeil) * uOpacite;
+    c += uSoleilCouleur * ref * mix(0.30 + uRobeFx.z, 0.9, oeil) * uOpacite;
+    c += lin(uFlamme) * lueur * uRobeFx.x * uOpacite; // la robe qui éclaire d'elle-même
   #endif
   #ifdef SOUPLE
     // Les lames laissent passer la lumière : elles s'allument à contre-jour.
@@ -297,6 +319,10 @@ function surface(o = {}) {
       uTranslu: { value: o.translu ?? 0 },
       uGrainF: { value: o.grain ?? 0 },
       uOeil: { value: new THREE.Vector4(0.205, 0.150, 0.575, 0.068) }, // demi-écart, hauteur, avancée, rayon
+      // Robe d'origine ; le Garage peut la changer (voir habiller).
+      uDos: { value: new THREE.Vector3(0.36, 0.42, 0.78) }, uDosFonce: { value: new THREE.Vector3(0.25, 0.30, 0.66) }, uVentre: { value: new THREE.Vector3(0.84, 0.86, 0.97) },
+      uFlamme: { value: new THREE.Vector3(0.66, 0.86, 1.0) }, uIris: { value: new THREE.Vector3(0.10, 0.62, 0.92) }, uIrisFonce: { value: new THREE.Vector3(0.03, 0.22, 0.55) },
+      uRobeFx: { value: new THREE.Vector3(0, 0, 0) },
       uBendAmp: { value: 0 }, uBendPhase: { value: 0 },
       uSway: { value: o.souple || 0 },
     },
@@ -813,29 +839,46 @@ export class Rendu {
   construireParticules() {
     const n = 720;
     const g = new THREE.BufferGeometry();
-    const pos = new Float32Array(n * 3).fill(-999), info = new Float32Array(n * 2);
+    const pos = new Float32Array(n * 3).fill(-999), info = new Float32Array(n * 3);
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('aInfo', new THREE.BufferAttribute(info, 2));
+    g.setAttribute('aInfo', new THREE.BufferAttribute(info, 3)); // taille, opacité, sorte
     const pts = new THREE.Points(g, new THREE.ShaderMaterial({
       uniforms: { ...U, uEchelle: { value: 600 } },
       vertexShader: /* glsl */`
-        attribute vec2 aInfo; uniform float uEchelle; varying float vA;
+        attribute vec3 aInfo; uniform float uEchelle; varying float vA; varying float vSorte; varying float vHasard;
         void main() {
           vec4 mv = viewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
           float d = -mv.z;
           gl_PointSize = aInfo.x * uEchelle / max(d, 0.3);
           vA = aInfo.y * smoothstep(0.7, 1.8, d); // pas de grosse bulle collée à l'objectif
+          vSorte = aInfo.z;
+          vHasard = fract(float(gl_VertexID) * 0.6180339);
         }`,
       fragmentShader: /* glsl */`
-        varying float vA;
+        varying float vA; varying float vSorte; varying float vHasard;
         void main() {
           vec2 q = gl_PointCoord - 0.5;
           float r = length(q) * 2.0;
-          float bord = smoothstep(0.6, 0.88, r) * smoothstep(1.0, 0.9, r);
-          float reflet = smoothstep(0.35, 0.0, length(q - vec2(-0.16, -0.18)) * 2.0);
-          float a = (bord * 0.9 + smoothstep(1.0, 0.0, r) * 0.12 + reflet * 0.7) * vA;
-          gl_FragColor = vec4(vec3(0.8, 1.0, 1.0) * a, 1.0);
+          vec3 teinte; float a;
+          if (vSorte < 1.5) {
+            // Bulle ou goutte : un cercle fin et un reflet.
+            float bord = smoothstep(0.6, 0.88, r) * smoothstep(1.0, 0.9, r);
+            float reflet = smoothstep(0.35, 0.0, length(q - vec2(-0.16, -0.18)) * 2.0);
+            a = bord * 0.9 + smoothstep(1.0, 0.0, r) * 0.12 + reflet * 0.7;
+            teinte = vec3(0.8, 1.0, 1.0);
+          } else if (vSorte < 2.5) {
+            // Luciole : un coeur vif dans un halo doux.
+            a = smoothstep(1.0, 0.0, r) * 0.55 + smoothstep(0.4, 0.0, r) * 1.0;
+            teinte = mix(vec3(0.55, 1.0, 0.10), vec3(1.0, 0.78, 0.12), vHasard);
+          } else {
+            // Étoile à quatre branches.
+            vec2 b = abs(q) * 2.0;
+            float branches = smoothstep(0.0, 0.45, 1.0 - (sqrt(b.x) + sqrt(b.y)));
+            a = branches * 0.95 + smoothstep(0.30, 0.0, r) * 0.35;
+            teinte = vHasard < 0.4 ? vec3(1.0, 0.36, 0.78) : vHasard < 0.8 ? vec3(0.30, 0.85, 1.0) : vec3(1.0, 0.95, 0.75);
+          }
+          gl_FragColor = vec4(teinte * a * vA, 1.0);
           #include <colorspace_fragment>
         }`,
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
@@ -933,7 +976,7 @@ export class Rendu {
     }
   }
 
-  /** type 0 : bulle qui monte ; type 1 : goutte qui retombe. */
+  /** type 0 : bulle qui monte ; 1 : goutte qui retombe ; 2 : luciole qui flotte ; 3 : étoile qui reste suspendue. */
   emettre(x, y, z, vx, vy, vz, taille, duree, type = 0) {
     const P = this.particules, i = P.suivant;
     P.suivant = (i + 1) % P.n;
@@ -956,17 +999,35 @@ export class Rendu {
       if (P.vie[i] <= 0) continue;
       P.vie[i] -= dt;
       const k = i * 3;
-      if (P.type[i] === 1) P.vy[i] -= 9.81 * dt;
-      else { P.vy[i] += (0.9 - P.vy[i]) * Math.min(1, dt * 3); P.vx[i] *= 1 - Math.min(1, dt * 2.5); P.vz[i] *= 1 - Math.min(1, dt * 2.5); }
+      const sorte = P.type[i];
+      if (sorte === 1) P.vy[i] -= 9.81 * dt;
+      else {
+        // Bulle : elle monte. Luciole : elle flotte en zigzaguant. Étoile : elle reste là et s'éteint.
+        const monte = sorte === 0 ? 0.9 : sorte === 2 ? 0.16 : -0.06, frein = sorte === 0 ? 2.5 : 1.5;
+        P.vy[i] += (monte - P.vy[i]) * Math.min(1, dt * 3); P.vx[i] *= 1 - Math.min(1, dt * frein); P.vz[i] *= 1 - Math.min(1, dt * frein);
+        if (sorte === 2) { P.pos[k] += Math.sin(P.vie[i] * 4.3 + i) * 0.22 * dt; P.pos[k + 2] += Math.cos(P.vie[i] * 3.7 + i * 1.7) * 0.22 * dt; }
+      }
       P.pos[k] += P.vx[i] * dt; P.pos[k + 1] += P.vy[i] * dt; P.pos[k + 2] += P.vz[i] * dt;
-      const fini = P.vie[i] <= 0 || (P.type[i] === 0 && P.pos[k + 1] > -0.03) || (P.type[i] === 1 && P.pos[k + 1] < 0 && P.vy[i] < 0);
-      if (fini) { P.vie[i] = 0; P.pos[k + 1] = -999; P.info[i * 2 + 1] = 0; continue; }
+      const fini = P.vie[i] <= 0 || (sorte !== 1 && P.pos[k + 1] > -0.03) || (sorte === 1 && P.pos[k + 1] < 0 && P.vy[i] < 0);
+      if (fini) { P.vie[i] = 0; P.pos[k + 1] = -999; P.info[i * 3 + 1] = 0; continue; }
       const t = P.vie[i] / P.duree[i];
-      P.info[i * 2] = P.taille[i] * (P.type[i] === 0 ? 1.4 - t * 0.4 : 1);
-      P.info[i * 2 + 1] = Math.min(1, t * 3) * (P.type[i] === 1 ? 0.9 : 0.75);
+      P.info[i * 3] = P.taille[i] * (sorte === 0 ? 1.4 - t * 0.4 : sorte === 3 ? 0.5 + t * 0.5 : 1);
+      P.info[i * 3 + 1] = sorte === 1 ? Math.min(1, t * 3) * 0.9 : sorte === 0 ? Math.min(1, t * 3) * 0.75
+        : Math.min(1, t * 2.2) * Math.min(1, (1 - t) * 30) * (0.7 + 0.3 * Math.sin(P.vie[i] * (sorte === 2 ? 7 : 13) + i * 2.4));
+      P.info[i * 3 + 2] = sorte;
     }
     P.g.attributes.position.needsUpdate = true;
     P.g.attributes.aInfo.needsUpdate = true;
+  }
+
+  /** Passe une robe du Garage à Nao (couleurs en valeurs d'écran, voir js/garage.js). Sans effet tant que Nao n'est pas chargé. */
+  habiller(robe) {
+    this.robe = robe;
+    if (!this.matNao || !robe) return;
+    const u = this.matNao.uniforms;
+    u.uDos.value.fromArray(robe.dos); u.uDosFonce.value.fromArray(robe.dosFonce); u.uVentre.value.fromArray(robe.ventre);
+    u.uFlamme.value.fromArray(robe.flamme); u.uIris.value.fromArray(robe.iris); u.uIrisFonce.value.fromArray(robe.irisFonce);
+    u.uRobeFx.value.set(robe.lueur, robe.motif, robe.brillance);
   }
 
   // ------------------------------------------------------------------ modèles
@@ -983,6 +1044,7 @@ export class Rendu {
     const nao = { geometrie: g };
 
     this.matNao = surface({ nao: true, lisse: 1, ondule: true, caust: 0.3, rim: 0.5, double: true });
+    this.habiller(this.robe); // la robe choisie avant la fin du chargement
     this.nao = new THREE.Mesh(nao.geometrie, this.matNao);
     this.nao.matrixAutoUpdate = false;
     this.nao.frustumCulled = false;

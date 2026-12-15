@@ -4,6 +4,7 @@ import { Piste, MONDE, hauteur, distance } from './recif.js';
 import { Pilote } from './pilote.js';
 import { Rendu, poser } from './rendu.js';
 import { Commandes } from './commandes.js';
+import { Garage, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
 
 const DT = 1 / 60;
 const TOURS = 3;
@@ -14,6 +15,7 @@ const CLE_APPRIS = 'sillage.appris';
 const CLE_SON = 'sillage.son';
 const CLE_HALO = 'sillage.halo';
 const CLE_CARNET = 'sillage.carnet';
+const CLE_GARAGE = 'sillage.garage';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
 const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 105 }, { nom: 'argent', titre: 'Argent', temps: 92 }, { nom: 'or', titre: 'Or', temps: 82 }];
@@ -22,9 +24,9 @@ const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } c
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('titre')) {
+if (!document.getElementById('garage')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === '1'; sessionStorage.setItem('sillage.rechargee', '1'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'garage'; sessionStorage.setItem('sillage.rechargee', 'garage'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -39,6 +41,8 @@ const el = {
   halo: $('halo'), son2: $('son-2'), lagonObjectif: $('lagon-objectif'), lagonMedailles: $('lagon-medailles'), versLagon: $('vers-lagon'),
   reglages: $('reglages'), ouvrirReglages: $('ouvrir-reglages'), reglagesFermer: $('reglages-fermer'),
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
+  garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
+  garageAction: $('garage-action'), arriveeGain: $('arrivee-gain'), gainTotal: $('gain-total'), gainDetail: $('gain-detail'), versGarage: $('vers-garage'),
   carnet: $('carnet'), carnetTexte: $('carnet-texte'), ouvrirCarnet: $('ouvrir-carnet'), ouvrirCarnet2: $('ouvrir-carnet-2'),
   carnetCopier: $('carnet-copier'), carnetNouveau: $('carnet-nouveau'), carnetFermer: $('carnet-fermer'),
 };
@@ -169,10 +173,28 @@ class Sons {
 // ------------------------------------------------------------------ carnet de test
 // Ce que le joueur a fait, gardé sur l'appareil seulement : rien n'est envoyé nulle part.
 function carnetVide() {
-  return { etapes: [null, null, null], ecole: '', lancees: 0, finies: 0, relances: 0, rejouees: 0, temps: [], parfaits: 0, bons: 0, rates: 0, premierParfait: null, chaine: 0, chocs: 0, sauts: 0, jeu: 0 };
+  return { etapes: [null, null, null], ecole: '', lancees: 0, finies: 0, relances: 0, rejouees: 0, temps: [], parfaits: 0, bons: 0, rates: 0, premierParfait: null, chaine: 0, chocs: 0, sauts: 0, jeu: 0, achats: 0 };
 }
 function lireCarnet() {
   try { return Object.assign(carnetVide(), JSON.parse(memoire(CLE_CARNET) || '{}')); } catch (_) { return carnetVide(); }
+}
+
+// ------------------------------------------------------------------ vitrine du Garage
+function coquillage() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
+  svg.setAttribute('class', 'coq'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#coquillage');
+  svg.append(use);
+  return svg;
+}
+/** La pastille d'un article : la robe en trois couleurs (dos, flamme, ventre), le sillage en quelques points sur fond de nuit. */
+function pastilleDe(rayon, a) {
+  const rvb = (c) => 'rgb(' + c.map((v) => Math.round(v * 255)).join(',') + ')';
+  if (rayon === 'robe') return 'radial-gradient(ellipse 62% 20% at 46% 50%, ' + rvb(a.flamme) + ' 0 70%, transparent 74%), linear-gradient(180deg, ' + rvb(a.dos) + ' 0 56%, ' + rvb(a.ventre) + ' 56% 100%)';
+  const points = a.genre === 2 ? ['#e9ff6a', '#ffd95e', '#c8ff4a'] : a.genre === 3 ? ['#ff8fdc', '#7cecff', '#fff7d9'] : ['#cffaff', '#ffffff', '#a9f0ff'];
+  const pose = ['28% 62%', '60% 34%', '70% 70%'], taille = a.genre === 0 ? '13%' : '10%';
+  return points.map((c, i) => 'radial-gradient(circle at ' + pose[i] + ', ' + c + ' 0 ' + taille + ', transparent ' + (a.genre === 0 ? '15%' : '26%') + ')').join(', ') + ', #0b2f5e';
 }
 
 // ------------------------------------------------------------------ outils de lissage
@@ -197,13 +219,13 @@ class Partie {
     this.pilote = new Pilote(this.moteur, this.piste);
     this.sons = new Sons();
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
-    this.ecran = 'titre';        // titre, lagon, jeu
+    this.ecran = 'titre';        // titre, lagon, garage, jeu
     this.etat = 'decompte';      // decompte, course, arrivee
     this.record = parseFloat(memoire(CLE_RECORD)) || 0;
     this.fantomeRecord = null;
     try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
     this.avant = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    this.cam = { face: 0, ox: 0, oy: 0, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
+    this.cam = { face: 0, ox: 0, oy: 0, tour: 146, recul: 3.3, haut: 0.38, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
     this.visuel = { roulis: 0, phase: 0, amplitude: 0, inclinaison: 0 };
     this.message = { jusqua: 0 }; this.qualite = { jusqua: 0 }; this.passage = { jusqua: 0 };
     this.acc = 0; this.dernier = 0; this.horloge = 0;
@@ -213,6 +235,11 @@ class Partie {
     this.ecole = null;           // apprentissage en jouant : { etape, fait, but, temps }
     this.appris = memoire(CLE_APPRIS) === '1';
     this.carnet = lireCarnet();
+    // Le Garage : la bourse de coquillages, ce que Nao possède et ce qu'il porte.
+    this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medailles(this.record));
+    this.rayon = 'robe';
+    this.choix = { robe: this.garage.porte.robe, sillage: this.garage.porte.sillage }; // ce qui est regardé dans la vitrine
+    this.porterTenue();
     this.chaineMax = 0; this.anneauxPasses = 0; this.dernierCoeur = 0; this.battementPrec = -10;
     this.brancher();
     this.recommencer();
@@ -273,6 +300,17 @@ class Partie {
     el.revoir.addEventListener('click', () => { el.reglages.hidden = true; this.appris = false; this.lancer(); });
     el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.fondu(); this.recommencer(); });
     el.versLagon.addEventListener('click', () => this.montrerLagon());
+    if (el.garage) {
+      el.ouvrirGarage.addEventListener('click', () => this.ouvrirGarage());
+      el.garageRetour.addEventListener('click', () => this.fermerGarage());
+      el.versGarage.addEventListener('click', () => { const o = this.garage.aPortee(); this.montrerLagon(); this.ouvrirGarage(o && o.rayon, o && o.article.id); });
+      document.querySelectorAll('#rayons [data-rayon]').forEach((b) => b.addEventListener('click', () => { this.rayon = b.dataset.rayon; this.afficherGarage(); }));
+      el.etal.addEventListener('click', (e) => {
+        const t = e.target.closest('.tuile');
+        if (t) { this.choix[this.rayon] = t.dataset.id; this.afficherGarage(); }
+      });
+      el.garageAction.addEventListener('click', () => this.agirGarage());
+    }
     el.ouvrirReglages.addEventListener('click', () => { el.reglages.hidden = false; });
     el.reglagesFermer.addEventListener('click', () => { el.reglages.hidden = true; });
     el.son2.addEventListener('click', () => this.basculerSon());
@@ -316,7 +354,7 @@ class Partie {
     el.carnetNouveau.addEventListener('click', () => {
       // Remet l'appareil à neuf pour le testeur suivant : apprentissage, record, fantôme et carnet.
       this.fige = true; // plus rien ne doit être réécrit pendant le rechargement
-      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
       location.reload();
     });
     window.addEventListener('keydown', (e) => {
@@ -324,7 +362,7 @@ class Partie {
       if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
       const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden;
-      if (e.code === 'Escape') { if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = true; else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon(); }
+      if (e.code === 'Escape') { if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = true; else if (this.ecran === 'garage') this.fermerGarage(); else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon(); }
       else if (panneau || (e.target.closest && e.target.closest('button'))) return; // le bouton qui a le focus s'occupe de la touche
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'titre') { e.preventDefault(); this.plonger(); }
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'lagon') this.lancer();
@@ -337,7 +375,7 @@ class Partie {
   }
 
   // ------------------------------------------------------------------ carnet de test
-  noter(f) { if (!this.auto && !this.demo) { f(this.carnet); this.carnetSale = true; } }
+  noter(f, auMenu) { if (!this.auto && (!this.demo || auMenu)) { f(this.carnet); this.carnetSale = true; } }
   rangerCarnet() { if (this.carnetSale && !this.fige) { this.carnetSale = false; memoire(CLE_CARNET, JSON.stringify(this.carnet)); } }
   montrerCarnet() {
     this.rangerCarnet();
@@ -353,6 +391,7 @@ class Partie {
       'Premier « Parfait » : ' + (c.premierParfait === null ? 'jamais' : 'après ' + c.premierParfait + ' s de jeu'),
       'Plus longue chaîne : ' + c.chaine + ' · Chocs : ' + c.chocs + ' · Sauts : ' + c.sauts,
       'Temps de jeu : ' + Math.floor(c.jeu / 60) + ' min ' + Math.round(c.jeu % 60) + ' s',
+      'Coquillages en bourse : ' + this.garage.coquillages + ' · Achats au Garage : ' + c.achats + ' · Tenue : ' + this.garage.robe.nom + ', ' + this.garage.sillage.nom,
     ].join('\n');
     el.carnetCopier.textContent = 'Copier';
     el.carnet.hidden = false;
@@ -380,6 +419,91 @@ class Partie {
     const visee = MEDAILLES[n];
     el.lagonObjectif.textContent = visee ? 'Objectif : ' + visee.titre + ' en ' + formatTemps(visee.temps) : 'Les trois médailles sont à toi';
     el.ouvrirCarnet.hidden = !(this.carnet.jeu > 0);
+    this.afficherBourse();
+  }
+
+  // ------------------------------------------------------------------ garage
+  /** Le nombre de coquillages, partout où il est affiché ; la pastille rouge du Garage dit qu'un achat est possible. */
+  afficherBourse(saute) {
+    document.querySelectorAll('[data-bourse]').forEach((b) => {
+      b.textContent = this.garage.coquillages;
+      if (saute) { b.parentElement.classList.remove('saute'); void b.parentElement.offsetWidth; b.parentElement.classList.add('saute'); }
+    });
+    if (el.ouvrirGarage) el.ouvrirGarage.classList.toggle('neuf', !!this.garage.aPortee());
+  }
+
+  ouvrirGarage(rayon, id) {
+    if (!el.garage) return;
+    this.fondu();
+    this.ecran = 'garage';
+    el.lagon.hidden = true;
+    el.garage.hidden = false;
+    this.rayon = rayon || 'robe';
+    this.choix = { robe: this.garage.porte.robe, sillage: this.garage.porte.sillage };
+    if (id) this.choix[this.rayon] = id;
+    this.afficherGarage();
+  }
+
+  /** Quitter le Garage rend à Nao ce qu'il porte vraiment : l'essayage ne coûte rien et ne reste pas. */
+  fermerGarage() {
+    this.fondu();
+    this.ecran = 'lagon';
+    el.garage.hidden = true;
+    el.lagon.hidden = false;
+    this.porterTenue();
+    this.afficherPalmares();
+  }
+
+  porterTenue() {
+    if (this.rendu.habiller) this.rendu.habiller(this.garage.robe); // « if » : un ancien fichier d'affichage resté en mémoire du navigateur n'a pas de robes
+    this.sillageVu = this.garage.sillage;
+  }
+
+  /** La vitrine : les articles du rayon, celui qu'on regarde (essayé tout de suite sur Nao), et le bouton qui convient. */
+  afficherGarage() {
+    const g = this.garage, rayon = this.rayon, articles = rayon === 'robe' ? ROBES : SILLAGES;
+    const vu = trouver(rayon, this.choix[rayon]);
+    document.querySelectorAll('#rayons [data-rayon]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.rayon === rayon ? 'true' : 'false'));
+    el.etal.replaceChildren(...articles.map((a) => {
+      const t = document.createElement('button');
+      t.type = 'button'; t.className = 'tuile' + (g.porte[rayon] === a.id ? ' portee' : ''); t.dataset.id = a.id;
+      t.setAttribute('aria-pressed', a.id === vu.id ? 'true' : 'false');
+      const pastille = document.createElement('i'); pastille.className = 'pastille'; pastille.style.background = pastilleDe(rayon, a);
+      const nom = document.createElement('span'); nom.textContent = a.nom;
+      const prix = document.createElement('span'); prix.className = 'prix';
+      if (g.possede(rayon, a)) { prix.classList.add('acquis'); prix.textContent = g.porte[rayon] === a.id ? 'Portée' : 'À toi'; if (rayon === 'sillage' && g.porte[rayon] === a.id) prix.textContent = 'Porté'; }
+      else if (a.medaille) prix.textContent = 'Médaille d\'or';
+      else { prix.append(coquillage(), String(a.prix)); }
+      t.append(pastille, nom, prix);
+      return t;
+    }));
+    el.ficheNom.textContent = vu.nom;
+    el.ficheTexte.textContent = vu.texte;
+    // Essayage : Nao enfile ce qu'on regarde, même sans l'avoir acheté.
+    if (this.rendu.habiller) this.rendu.habiller(trouver('robe', this.choix.robe));
+    this.sillageVu = trouver('sillage', this.choix.sillage);
+    const b = el.garageAction;
+    b.disabled = false;
+    if (g.porte[rayon] === vu.id) { b.textContent = rayon === 'robe' ? 'Portée' : 'Porté'; b.disabled = true; }
+    else if (g.possede(rayon, vu)) b.textContent = 'Équiper';
+    else if (vu.medaille) { b.textContent = 'Décroche l\'or'; b.disabled = true; }
+    else if (g.peutAcheter(rayon, vu)) b.replaceChildren('Acheter ', coquillage(), String(vu.prix));
+    else { b.replaceChildren('Il manque ', coquillage(), String(vu.prix - g.coquillages)); b.disabled = true; }
+    this.afficherBourse();
+  }
+
+  agirGarage() {
+    const g = this.garage, rayon = this.rayon, vu = trouver(rayon, this.choix[rayon]);
+    if (g.possede(rayon, vu)) g.equiper(rayon, vu);
+    else if (g.acheter(rayon, vu)) {
+      this.sons.reussi(); vibrer(30);
+      this.noter((c) => { c.achats++; }, true);
+      this.rangerCarnet();
+      this.afficherGarage();
+      this.afficherBourse(true);
+      return;
+    }
+    this.afficherGarage();
   }
 
   basculerSon() { this.sons.basculer(); this.afficherSon(); }
@@ -416,7 +540,9 @@ class Partie {
     this.ecran = 'lagon';
     el.hud.hidden = true;
     el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = true;
+    if (el.garage) el.garage.hidden = true;
     el.lagon.hidden = false;
+    this.porterTenue();
     this.afficherPalmares();
     this.recommencer();
   }
@@ -427,6 +553,8 @@ class Partie {
     this.demo = false;
     this.ecran = 'jeu';
     el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = true;
+    if (el.garage) el.garage.hidden = true;
+    this.porterTenue();
     el.hud.hidden = false;
     this.sons.demarrer();
     if (this.appris) this.recommencer(); else this.commencerEcole();
@@ -614,6 +742,17 @@ class Partie {
       memoire(CLE_FANTOME, JSON.stringify(this.fantomeRecord));
     }
     const gagnees = medailles(this.temps), total = medailles(this.record);
+    // Coquillages : un par anneau, une prime d'arrivée, une de record, et chaque médaille payée une fois.
+    this.garage.medailles = total;
+    const gain = this.auto ? null : gainsCourse({ anneaux: this.anneauxPasses, nouveauRecord: this.nouveauRecord, medaillesAvant: avant, medaillesApres: total });
+    if (gain) this.garage.gagner(gain.total);
+    if (el.arriveeGain) {
+      el.arriveeGain.hidden = !gain;
+      if (gain) { el.gainTotal.textContent = '+' + gain.total; el.gainDetail.textContent = gain.lignes.map((l) => l[0] + ' ' + l[1]).join(' · '); }
+      const offre = this.garage.aPortee();
+      el.versGarage.hidden = !offre;
+      if (offre) el.versGarage.textContent = 'Garage : ' + offre.article.nom + ' ›';
+    }
     el.arriveeTitre.textContent = total > avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
     el.arriveeTemps.textContent = formatTemps(this.temps);
     el.podium.replaceChildren(...MEDAILLES.map((md, i) => {
@@ -629,8 +768,8 @@ class Partie {
       ? suivante.titre + ' : il te manque ' + (this.record - suivante.temps).toFixed(2).replace('.', ',') + ' s'
       : 'Les trois médailles sont à toi. Bats ton fantôme !';
     el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ')
-      + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Plus longue chaîne ×' + this.chaineMax
-      + (this.nouveauRecord ? '' : '\nRecord  ' + formatTemps(this.record));
+      + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Chaîne ×' + this.chaineMax
+      + (this.nouveauRecord ? '' : ' · Record ' + formatTemps(this.record));
     this.message.jusqua = 0;
     this.qualite.jusqua = 0;
     this.sons.guide(0);
@@ -686,14 +825,19 @@ class Partie {
 
     // Sillage : deux filets de bulles partent des pointes de la queue, plus denses avec la vitesse et la chaîne.
     if (!m.airborne && this.etat !== 'decompte') {
+      const genre = this.sillageVu.genre; // 0 bulles, 2 lucioles, 3 étoiles
       this.bulles += Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 26 : 11 + m.chain * 1.5) * dt;
       const f = m.avant({});
       const cx = Math.cos(yaw * DEG), cz = Math.sin(yaw * DEG); // travers de Nao
       while (this.bulles >= 1) {
         this.bulles -= 1;
         const cote = (Math.random() < 0.5 ? -1 : 1) * (0.2 + Math.random() * 0.22), gros = Math.random() < 0.05;
-        r.emettre(x - f.x * 1.3 + cx * cote + (Math.random() - 0.5) * 0.16, y - f.y * 1.3 + (Math.random() - 0.5) * 0.2, z - f.z * 1.3 + cz * cote + (Math.random() - 0.5) * 0.16,
-          cx * cote * 0.5, 0.15, cz * cote * 0.5, gros ? 0.07 + Math.random() * 0.03 : 0.02 + Math.random() * 0.04, 1.1 + Math.random() * 1.1, 0);
+        const ex = x - f.x * 1.3 + cx * cote + (Math.random() - 0.5) * 0.16, ey = y - f.y * 1.3 + (Math.random() - 0.5) * 0.2, ez = z - f.z * 1.3 + cz * cote + (Math.random() - 0.5) * 0.16;
+        // Lucioles et étoiles gardent un peu de l'élan de Nao : elles traînent derrière lui au lieu de rester sur place.
+        const elan = m.speed * (0.35 + Math.random() * 0.25);
+        if (genre === 2) r.emettre(ex, ey, ez, cx * cote * 0.4 + f.x * elan, (Math.random() - 0.4) * 0.3 + f.y * elan, cz * cote * 0.4 + f.z * elan, gros ? 0.24 : 0.10 + Math.random() * 0.08, 1.5 + Math.random() * 1.3, 2);
+        else if (genre === 3) r.emettre(ex, ey + (Math.random() - 0.5) * 0.3, ez, cx * cote * 0.8 + f.x * elan, (Math.random() - 0.5) * 0.5 + f.y * elan, cz * cote * 0.8 + f.z * elan, gros ? 0.34 : 0.13 + Math.random() * 0.12, 1.1 + Math.random() * 1.2, 3);
+        else r.emettre(ex, ey, ez, cx * cote * 0.5, 0.15, cz * cote * 0.5, gros ? 0.07 + Math.random() * 0.03 : 0.02 + Math.random() * 0.04, 1.1 + Math.random() * 1.1, 0);
       }
     }
 
@@ -773,9 +917,18 @@ class Partie {
     if (this.demo) face = 1; // menus : Nao de face, la caméra se balance doucement autour de lui
     else if (this.etat === 'decompte') { const u = invLerp(0.1, 0.86, 1 - this.decompte / DECOMPTE); face = 1 - u * u * (3 - 2 * u); }
     else if (!this.demo && this.etat === 'arrivee') { c.face = Math.min(1, c.face + dt / 1.7); face = c.face * c.face * (3 - 2 * c.face); }
+    // Dans les menus la caméra a ses habitudes : de trois quarts face au Lagon, plus près au Garage,
+    // et de trois quarts dos devant le rayon des sillages, pour voir ce qui sort de la queue.
+    const auGarage = this.ecran === 'garage', rayonSillage = auGarage && this.rayon === 'sillage';
+    if (this.demo) {
+      const vite = 1 - Math.exp(-2.6 * dt);
+      c.tour += ((rayonSillage ? 24 : 146) - c.tour) * vite;
+      c.recul += ((rayonSillage ? 4.4 : auGarage ? 2.7 : 3.3) - c.recul) * vite;
+      c.haut += ((rayonSillage ? 1.0 : 0.38) - c.haut) * vite;
+    } else { c.tour = 146; c.recul = 3.3; c.haut = 0.38; }
     if (face > 0) {
-      const an = (c.yaw - face * (146 + (this.demo ? 16 * Math.sin(this.horloge * 0.21) : 0))) * DEG, dist = lerp(c.dist, this.demo ? 3.3 : 3.0, face);
-      let ox = fx + Math.sin(an) * dist, oy = fy + lerp(HAUTEUR, 0.38, face), oz = fz - Math.cos(an) * dist;
+      const an = (c.yaw - face * (this.demo ? c.tour + (auGarage ? 9 : 16) * Math.sin(this.horloge * 0.21) : 146)) * DEG, dist = lerp(c.dist, this.demo ? c.recul : 3.0, face);
+      let ox = fx + Math.sin(an) * dist, oy = fy + lerp(HAUTEUR, c.haut, face), oz = fz - Math.cos(an) * dist;
       if (fy < -0.35) oy = Math.min(oy, -0.2);
       // Même garde-fou que la caméra de poursuite : on ne traverse pas le décor.
       const ux = ox - fx, uy = oy - fy, uz = oz - fz, ul = Math.hypot(ux, uy, uz);
@@ -796,6 +949,7 @@ class Partie {
     let ox = 0, oy = 0;
     if (this.ecran === 'titre') oy = paysage ? -0.13 : -0.04;
     else if (this.ecran === 'lagon') { ox = paysage ? 0.13 : 0; oy = paysage ? 0.05 : 0.17; }
+    else if (auGarage) { ox = paysage ? 0.2 : 0; oy = paysage ? 0.04 : 0.2; }
     else if (this.etat === 'arrivee') { ox = paysage ? 0.21 * face : 0; oy = paysage ? 0 : 0.2 * face; }
     const suit = this.demo ? 1 - Math.exp(-3 * dt) : 1;
     c.ox += (ox - c.ox) * suit; c.oy += (oy - c.oy) * suit;
