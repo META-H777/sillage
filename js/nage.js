@@ -26,7 +26,7 @@ export const REGLAGES = {
   // Souffle
   breathCapacity: 100, breathDrain: 2.5, spinCost: 8, breathAlert: 25, emptySpeedCap: 4, breatheDepth: 0.3,
   // Saut
-  minJumpSpeed: 6, minJumpPitch: 15, gravity: 9.81, airPitchRate: 90, airAutoAlignRate: 45,
+  minJumpSpeed: 6, minJumpPitch: 15, gravity: 9.81, strandHop: 7, strandLift: 4.5, airPitchRate: 90, airAutoAlignRate: 45,
   cleanEntryAngle: 15, okEntryAngle: 40, cleanEntryBonus: 2.5, spinEntryBonus: 4,
   okEntryKeep: 0.85, flatEntryKeep: 0.55, boostDragMul: 0.5, boostDuration: 1.5,
   // Vrille
@@ -34,7 +34,7 @@ export const REGLAGES = {
   spinPerfectBonus: 3, spinGoodBonus: 1.5, spinYawMul: 0.5, spinRadiusMul: 0.7,
   // Collisions
   radius: 0.45, grazeAngle: 8, glanceAngle: 30, frontalAngle: 60,
-  glanceLoss: 0.25, frontalLoss: 0.7, stunDuration: 0.5, collisionCooldown: 0.3,
+  glanceLoss: 0.25, frontalLoss: 0.7, stunDuration: 0.5, stunRepos: 1.0, collisionCooldown: 0.3,
   // Courants
   currentBlend: 0.3,
 };
@@ -53,6 +53,8 @@ export function commandesVides() {
 }
 
 const SKIN = 0.02;
+/** En glissant le long d'une paroi, la route s'en écarte de cette fraction : assez pour ne jamais rester collé. */
+const DECOLLE = 0.03;
 
 export class Moteur {
   constructor(reglages = REGLAGES) {
@@ -64,6 +66,9 @@ export class Moteur {
     this.courant = { x: 0, y: 0, z: 0 };
     this.evenements = {};    // battement, vrilleBonus, vrille, respire, saut, entree, choc
     this._dir = { x: 0, y: 0, z: 0 };
+    this._q = { x: 0, y: 0, z: 0 };
+    this.cale = false;       // calé contre un obstacle : rien n'a avancé à ce pas
+    this.contact = false;    // a touché une paroi à ce pas
     this._hit = { nx: 0, ny: 1, nz: 0, distance: 0 };
     this._cible = { x: 0, y: 0, z: 0 };
     this._nez = { x: 0, y: 0, z: 0 };
@@ -210,6 +215,7 @@ export class Moteur {
 
     const f = this.route;
     this.deplacer((f.x * this.speed + this.courant.x) * dt, (f.y * this.speed + this.courant.y) * dt, (f.z * this.speed + this.courant.z) * dt);
+    if (this.cale) this.speed *= Math.exp(-5 * dt); // contre un obstacle, la vitesse tombe : on ne nage pas sur place
 
     // Surface
     if (this.pos.y >= -T.breatheDepth) this.respirer();
@@ -240,6 +246,14 @@ export class Moteur {
 
     this.airVel.y -= T.gravity * dt;
     this.deplacer(this.airVel.x * dt, this.airVel.y * dt, this.airVel.z * dt);
+    // Retombé sur la berge ou sur un rocher qui dépasse de l'eau : Nao ne reste pas échoué, il rebondit vers le chenal.
+    if (this.contact && this.pos.y > 0.02) {
+      const v = this._cible;
+      v.x = v.z = 0;
+      if (this.monde && this.monde.versEau) this.monde.versEau(this.pos, v);
+      if (Math.hypot(v.x, v.z) < 0.5) { v.x = -Math.sin(this.yaw * DEG); v.z = Math.cos(this.yaw * DEG); }
+      this.airVel.x = v.x * T.strandHop; this.airVel.z = v.z * T.strandHop; this.airVel.y = T.strandLift;
+    }
 
     const horizontal = Math.hypot(this.airVel.x, this.airVel.z);
     const velPitch = Math.atan2(this.airVel.y, Math.max(0.001, horizontal)) / DEG;
@@ -341,6 +355,7 @@ export class Moteur {
     let distance = Math.hypot(dx, dy, dz);
     if (distance < 1e-6) return;
     const p = this.pos;
+    this.cale = this.contact = false;
     if (!this.monde) { p.x += dx; p.y += dy; p.z += dz; return; }
 
     const T = this.T;
@@ -348,29 +363,72 @@ export class Moteur {
     const d = this._dir;
     d.x = dx / distance; d.y = dy / distance; d.z = dz / distance;
     const hit = this._hit;
-    for (let i = 0; i < 2 && distance > 1e-5; i++) {
+    let fait = 0, parois = 0, glisse = false, ax = 0, ay = 0, az = 0;
+    for (let i = 0; i < 3 && distance > 1e-5; i++) {
       if (!this.monde.lancer(p, rayon, d, distance + SKIN, hit)) {
         p.x += d.x * distance; p.y += d.y * distance; p.z += d.z * distance;
-        distance = 0;
+        fait += distance; distance = 0;
         break;
       }
       const parcours = Math.max(0, hit.distance - SKIN);
       p.x += d.x * parcours; p.y += d.y * parcours; p.z += d.z * parcours;
-      distance -= parcours;
+      fait += parcours; distance -= parcours;
 
       const dot = d.x * hit.nx + d.y * hit.ny + d.z * hit.nz;
       const angle = Math.asin(clamp01(-dot)) / DEG;
       if (i === 0) this.choc(angle, hit);
 
-      // Glissement le long de la paroi
+      // Glissement le long de la paroi. À la deuxième paroi (le creux entre un rocher et le fond), glisser sur l'une
+      // renvoie dans l'autre : on suit alors le pli entre les deux.
       let sx = d.x - hit.nx * dot, sy = d.y - hit.ny * dot, sz = d.z - hit.nz * dot;
-      const sl = Math.hypot(sx, sy, sz);
-      if (sl < 0.05) break;
-      d.x = sx / sl; d.y = sy / sl; d.z = sz / sl;
+      if (parois > 0) {
+        const cx = ay * hit.nz - az * hit.ny, cy = az * hit.nx - ax * hit.nz, cz = ax * hit.ny - ay * hit.nx, cl = Math.hypot(cx, cy, cz);
+        if (cl > 0.05) { const k = (d.x * cx + d.y * cy + d.z * cz) / (cl * cl); sx = cx * k; sy = cy * k; sz = cz * k; }
+      }
+      let sl = Math.hypot(sx, sy, sz);
+      glisse = sl >= 0.05;
+      if (!glisse) {
+        // De face : pas de glissement possible. Nao se range le long de la paroi au lieu de rester le nez dedans.
+        if (!this.airborne) this.ranger(hit);
+        break;
+      }
+      // Un rien de décollement : la suite du chemin s'écarte de la paroi au lieu de la longer au millimètre près.
+      sx = sx / sl + hit.nx * DECOLLE; sy = sy / sl + hit.ny * DECOLLE; sz = sz / sl + hit.nz * DECOLLE;
+      const nl = Math.hypot(sx, sy, sz);
+      d.x = sx / nl; d.y = sy / nl; d.z = sz / nl;
       distance *= sl;
-      if (!this.airborne) this.orienter(d);
+      ax = hit.nx; ay = hit.ny; az = hit.nz; parois++;
+    }
+    // Il reste du chemin : la paroi est presque parallèle à la route (un fond qui monte doucement, un creux). Plutôt que
+    // de rester sur place, Nao avance le long de la paroi tant que cela ne l'y enfonce pas, et « degager » le repose dessus.
+    if (distance > 1e-5 && glisse && this.monde.libre) {
+      const q = this._q;
+      q.x = p.x + d.x * distance; q.y = p.y + d.y * distance; q.z = p.z + d.z * distance;
+      if (this.monde.libre(q) > rayon * 0.55) { p.x = q.x; p.y = q.y; p.z = q.z; fait += distance; distance = 0; }
     }
     this.monde.degager(p, rayon);
+    // Le nez ne suit la paroi que si Nao a vraiment avancé le long d'elle. Calé contre un obstacle, il garde le cap que
+    // donne le joueur (qui peut ainsi s'en écarter) et perd sa vitesse au lieu de nager sur place.
+    this.cale = parois > 0 && (!glisse || distance > 1e-5); // le chemin, même dévié, n'a pas pu être fait
+    this.contact = parois > 0;
+    if (parois > 0 && glisse && !this.cale && !this.airborne) this.orienter(d);
+  }
+
+  /** Après un choc de face : Nao se retrouve le long de la paroi, du côté où son nez penchait déjà. */
+  ranger(hit) {
+    const nez = this.avant(this._nez);
+    // La part du nez qui longe la paroi ; s'il n'y en a pas (plein fer), une tangente horizontale, ou le cap à plat pour un sol.
+    const k = nez.x * hit.nx + nez.y * hit.ny + nez.z * hit.nz;
+    let tx = nez.x - hit.nx * k, ty = nez.y - hit.ny * k, tz = nez.z - hit.nz * k, tl = Math.hypot(tx, ty, tz);
+    if (tl < 0.02) {
+      tx = hit.nz; ty = 0; tz = -hit.nx; tl = Math.hypot(tx, tz);
+      if (tl < 0.05) { tx = -Math.sin(this.yaw * DEG); ty = 0; tz = Math.cos(this.yaw * DEG); tl = 1; }
+    }
+    const d = this._dir;
+    d.x = tx / tl + hit.nx * DECOLLE; d.y = ty / tl + hit.ny * DECOLLE; d.z = tz / tl + hit.nz * DECOLLE;
+    const l = Math.hypot(d.x, d.y, d.z);
+    d.x /= l; d.y /= l; d.z /= l;
+    this.orienter(d);
   }
 
   /** Un coup qui ne vient pas d'un mur (la morsure du requin) : il ne reste que la part « garde » de la vitesse, la série tombe, et Nao reste sonné un instant. */
@@ -408,7 +466,8 @@ export class Moteur {
       this.speed *= 1 - perte;
       this.pendingImpulse = 0;
     }
-    if (angle >= T.frontalAngle) { this.stunUntil = this.clock + T.stunDuration; this.chain = 0; }
+    // Sonné une fois, pas en boucle : après un choc de face, une seconde de répit avant de pouvoir l'être de nouveau.
+    if (angle >= T.frontalAngle) { if (this.clock > this.stunUntil + T.stunRepos) this.stunUntil = this.clock + T.stunDuration; this.chain = 0; }
     this.emettre('choc', angle);
   }
 

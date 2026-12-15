@@ -317,6 +317,7 @@ export function veineA(p, out = _dans) {
   return out;
 }
 
+let pisteCommune = null; // créée à la première demande : la piste est définie plus haut, MONDE peut s'en servir
 export const MONDE = {
   courant(p, out) {
     const c = COURANT;
@@ -350,6 +351,17 @@ export const MONDE = {
     return true;
   },
 
+  /** La direction, à plat, qui ramène à l'eau libre un dauphin retombé sur la berge ou sur un rocher qui dépasse :
+      vers l'avant de la course, et d'autant plus vers le milieu du chenal qu'il en est loin. */
+  versEau(p, out) {
+    pisteCommune = pisteCommune || new Piste();
+    const s = pisteCommune.projeter(p), c = pisteCommune.pointA(s), t = pisteCommune.tangenteA(s);
+    const dx = c.x - p.x, dz = c.z - p.z, ecart = Math.hypot(dx, dz), k = Math.min(1, ecart / 3) / Math.max(ecart, 1e-3);
+    const x = t.x + dx * k * 1.5, z = t.z + dz * k * 1.5, l = Math.hypot(x, z) || 1;
+    out.x = x / l; out.z = z / l;
+  },
+  /** La distance à la paroi la plus proche (négative dedans). */
+  libre(p) { return distance(p.x, p.y, p.z); },
   degager(p, rayon) {
     const n = { nx: 0, ny: 1, nz: 0 };
     for (let i = 0; i < 2; i++) {
