@@ -13,7 +13,7 @@ function libre(T = SANS_CHAINE) { const m = new Moteur(T); m.reset(0, -6, 0, 0);
 // Croisière
 let m = libre();
 for (let i = 0; i < 60 * 12; i++) { m.pas(commandesVides(), DT); m.breath = 100; m.pos.y = -6; }
-console.log('croisière', f(m.speed), '(réglage nerveux : 9,35)');
+console.log('croisière', f(m.speed), '(réglage nerveux : 10,00)');
 
 // Glisse : 1 s puis 3 s
 {
@@ -37,8 +37,8 @@ function sprint(intervalle, T) {
   }
   return somme / n;
 }
-console.log('sprint parfait', f(sprint(0.6)), '(12,23)  bon', f(sprint(0.7)), '(11,07)  raté', f(sprint(0.85)), '(9,89)');
-console.log('sprint parfait, chaîne pleine', f(sprint(0.6, REGLAGES)), '(13,30)');
+console.log('sprint parfait', f(sprint(0.6)), '(13,27)  bon', f(sprint(0.7)), '(11,83)  raté', f(sprint(0.85)), '(10,47)');
+console.log('sprint parfait, chaîne pleine', f(sprint(0.6, REGLAGES)), '(14,47)');
 
 // Saut : sortie à 8 m/s, 30° de pente
 {

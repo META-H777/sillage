@@ -251,11 +251,11 @@ export const COURANT = { x0: -18, x1: 22, y0: -10.5, y1: -5.5, z0: R - 4, z1: R 
 // Des rubans d'eau vive, étroits (1,5 m de rayon) et sinueux, à l'écart de la trajectoire : qui s'y glisse est emporté
 // à 7,5 m/s de plus. Chacune est décrite par quelques points de passage (abscisse, écart de côté, profondeur), l'écart
 // étant positif vers l'extérieur du circuit ; celle de la galerie est donnée directement dans le monde.
-export const VEINE = { rayon: 1.5, force: 7.5, pas: 0.8 };
+export const VEINE = { rayon: 1.5, force: 7.5, forceSecrete: 10.5, pas: 0.8 }; // la veine de la galerie pousse plus fort : le secret se mérite, et il paie
 const TRACE_VEINES = [
   { nom: 'Corde du départ', piste: [[15, -3.3, -7.9], [22, -4.1, -8.8], [30, -3.9, -9.2], [37, -3.1, -8.7], [42, -3.0, -8.4]] },
   { nom: 'Veine de l\'arche', piste: [[103, 3.4, -8.9], [112, 4.3, -8.2], [122, 4.5, -7.6], [131, 3.6, -8.1], [138, 3.0, -8.6]] },
-  { nom: 'Veine des lucioles', monde: [[-27, -7.7, -27.2], [-22.5, -7.6, -31.2], [-15, -7.9, -34.0], [-8, -7.4, -33.5], [-1, -7.9, -34.5], [6, -7.3, -33.5], [13, -7.8, -34.2]] },
+  { nom: 'Veine des lucioles', monde: [[-27, -7.7, -27.2], [-22.5, -7.6, -31.2], [-15, -7.8, -33.9], [-8, -7.5, -33.8], [-1, -7.8, -34.2], [6, -7.4, -33.8], [13, -7.7, -34.0]] },
   { nom: 'Dernière corde', piste: [[227, -3.2, -8.9], [234, -4.0, -9.5], [242, -3.9, -9.6], [248, -3.3, -9.2], [251.5, -3.2, -9.0]] },
 ];
 
@@ -294,7 +294,7 @@ export function veines() {
       if (i < n - 1) longueur += Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
       b.x0 = Math.min(b.x0, p.x); b.x1 = Math.max(b.x1, p.x); b.y0 = Math.min(b.y0, p.y); b.y1 = Math.max(b.y1, p.y); b.z0 = Math.min(b.z0, p.z); b.z1 = Math.max(b.z1, p.z);
     });
-    return { nom: v.nom, pts, longueur, boite: b, secrete: !!v.monde };
+    return { nom: v.nom, pts, longueur, boite: b, secrete: !!v.monde, force: v.monde ? VEINE.forceSecrete : VEINE.force };
   });
   return _veines;
 }
@@ -324,7 +324,7 @@ export const MONDE = {
     // Dans une veine : emporté le long de son axe, à pleine force au coeur, moins sur les bords.
     const dv = veineA(p);
     if (dv.veine >= 0) {
-      const q = veines()[dv.veine].pts[dv.k], f = VEINE.force * (1 - 0.45 * smoothstep(0.55, 1, dv.d / VEINE.rayon));
+      const v = veines()[dv.veine], q = v.pts[dv.k], f = v.force * (1 - 0.45 * smoothstep(0.55, 1, dv.d / VEINE.rayon));
       out.x = q.tx * f; out.y = q.ty * f; out.z = q.tz * f;
     }
     return out;
@@ -388,9 +388,9 @@ const TRACE_PERLES = [
   { nom: 'au bout de la veine de l\'arche', piste: [141.5, 2.9, -8.7] },
   { nom: 'dans le raccourci', monde: [RACCOURCI_X, -6.6, 0], vers: [0, 0, -1] },
   { nom: 'en plein saut', piste: [190, 0, 1.9] },
-  { nom: 'dans la galerie, à l\'entrée', veine: [2, 0.36] },
-  { nom: 'dans la galerie, au milieu', veine: [2, 0.56] },
-  { nom: 'dans la galerie, à la sortie', veine: [2, 0.76] },
+  { nom: 'dans la galerie, à l\'entrée', veine: [2, 0.56] },
+  { nom: 'dans la galerie, au milieu', veine: [2, 0.70] },
+  { nom: 'dans la galerie, à la sortie', veine: [2, 0.84] },
   { nom: 'au bout de la dernière corde', piste: [0.8, -3.0, -8.8] },
 ];
 export function perles(piste) {

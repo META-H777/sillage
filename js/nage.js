@@ -8,17 +8,17 @@ export const DEG = Math.PI / 180;
 /** Tous les réglages de nage, au même endroit. On règle ici, jamais dans le code. */
 export const REGLAGES = {
   // Nage
-  thrust: 7, dragSwim: 0.08, dragGlide: 0.03,
+  thrust: 7.4, dragSwim: 0.074, dragGlide: 0.03,
   surfaceDragMul: 1.6, surfaceDepth: 0.6, brakeDragMul: 4, turnDragMul: 1.6,
-  yawRateLow: 150, yawRateHigh: 95, yawSpeedLow: 7, yawSpeedHigh: 18,
-  pitchRate: 110, pitchLimit: 60, glideYawMul: 0.7, maxSpeed: 22,
+  yawRateLow: 170, yawRateHigh: 105, yawSpeedLow: 7, yawSpeedHigh: 19,
+  pitchRate: 125, pitchLimit: 60, glideYawMul: 0.7, maxSpeed: 26,
   // Adhérence : la trajectoire suit le nez avec un retard qui grandit avec la vitesse (1/grip secondes).
   // À fond et braqué, Nao dérape vers l'extérieur ; le dérapage freine (slipDrag × sin² de l'angle de dérive).
-  gripLow: 9, gripHigh: 3.4, gripSpeedLow: 8, gripSpeedHigh: 17, slipDrag: 5,
+  gripLow: 8, gripHigh: 2.7, gripSpeedLow: 8, gripSpeedHigh: 18, slipDrag: 5.5,
   autoLevelDelay: 0.6, autoLevelRate: 60,
   // Battement
   beatPeriod: 0.6, perfectWindow: 0.07, goodWindow: 0.14,
-  impulsePerfect: 3.0, impulseGood: 2.0, impulseMiss: 0.7,
+  impulsePerfect: 3.4, impulseGood: 2.1, impulseMiss: 0.6,
   costPerfect: 3, costGood: 4, costMiss: 5, minKickInterval: 0.3, impulseSpread: 0.1,
   // Chaîne : chaque battement parfait d'affilée renforce les suivants (+4 % par cran, 8 crans au plus).
   // Un battement raté, un rythme abandonné ou un choc de face la remet à zéro ; un saut la met en attente.
@@ -30,11 +30,11 @@ export const REGLAGES = {
   cleanEntryAngle: 15, okEntryAngle: 40, cleanEntryBonus: 2.5, spinEntryBonus: 4,
   okEntryKeep: 0.85, flatEntryKeep: 0.55, boostDragMul: 0.5, boostDuration: 1.5,
   // Vrille
-  spinDuration: 0.45, spinCooldown: 1.2, spinPerfectWindow: 0.06, spinGoodWindow: 0.12,
+  spinDuration: 0.45, spinCooldown: 1.0, spinPerfectWindow: 0.06, spinGoodWindow: 0.12,
   spinPerfectBonus: 3, spinGoodBonus: 1.5, spinYawMul: 0.5, spinRadiusMul: 0.7,
   // Collisions
   radius: 0.45, grazeAngle: 8, glanceAngle: 30, frontalAngle: 60,
-  glanceLoss: 0.22, frontalLoss: 0.7, stunDuration: 0.5, collisionCooldown: 0.3,
+  glanceLoss: 0.25, frontalLoss: 0.7, stunDuration: 0.5, collisionCooldown: 0.3,
   // Courants
   currentBlend: 0.3,
 };

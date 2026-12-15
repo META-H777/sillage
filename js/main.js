@@ -8,6 +8,7 @@ import { Garage, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
 import { Defis, formatReste } from './defi.js';
 import { Rivaux, RIVAUX, rival, formatAvance } from './rivaux.js';
 import { Predateur, REQUIN } from './predateur.js';
+import { Sons } from './son.js';
 
 const DT = 1 / 60;
 const TOURS = 3;
@@ -24,12 +25,13 @@ const CLE_RIVAUX = 'sillage.rivaux';
 const CLE_REQUIN = 'sillage.requin';
 // La nage a changé (plus rapide, avec du dérapage) : les temps d'avant ne se comparent plus. Changer ce numéro
 // efface le record et son fantôme au prochain lancement ; coquillages, garage et rivaux battus restent.
-const CLE_NAGE = 'sillage.nage', NAGE = '2';
+const CLE_NAGE = 'sillage.nage', NAGE = '3';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
+const SOURD = /[?&]sourd\b/.test(location.search); // essais du son : tout tourne, rien ne sort des haut-parleurs
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
 // Bronze : piloter proprement suffit. Argent : il faut tenir le rythme. Or : une seconde de mieux que le pilote parfait
-// sur la ligne (61 s) : le rythme sans faute ne suffit plus, il faut aller chercher veines, perles ou galerie.
-const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 82 }, { nom: 'argent', titre: 'Argent', temps: 70 }, { nom: 'or', titre: 'Or', temps: 60 }];
+// sur la ligne (57 s) : le rythme sans faute ne suffit plus, il faut aller chercher veines, perles ou galerie.
+const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 77 }, { nom: 'argent', titre: 'Argent', temps: 66 }, { nom: 'or', titre: 'Or', temps: 56 }];
 const medailles = (t) => (t > 0 ? MEDAILLES.filter((m) => t <= m.temps).length : 0);
 const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* pas de vibreur */ } };
 
@@ -87,123 +89,7 @@ function memoire(cle, valeur) {
   return null;
 }
 
-// ------------------------------------------------------------------ sons et musique
-// Tout est fabriqué par le navigateur : une nappe lente qui change d'accord, un fond d'eau,
-// et une note par battement qui monte dans la gamme avec la chaîne. Le son démarre au bouton « Jouer ».
-const ACCORDS = [[146.83, 220.0, 369.99], [123.47, 185.0, 293.66], [98.0, 146.83, 246.94], [110.0, 164.81, 277.18]];
-const GAMME = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.26, 739.99, 880.0];
-class Sons {
-  constructor() {
-    this.voulu = !MUET && memoire(CLE_SON) !== '0';
-    this.actif = false; this.ctx = null; this.accord = 0; this.duree = 0; this.tic = null;
-  }
-  /** À appeler depuis un geste du joueur : les navigateurs refusent le son avant. */
-  demarrer() {
-    if (!this.voulu) return false;
-    if (!this.ctx) {
-      try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.monter(); }
-      catch (_) { this.ctx = null; this.voulu = false; return false; }
-    }
-    this.ctx.resume().catch(() => {});
-    this.actif = true;
-    this.sortie.gain.setTargetAtTime(1, this.ctx.currentTime, 0.08);
-    return true;
-  }
-  basculer() {
-    this.voulu = !this.voulu;
-    memoire(CLE_SON, this.voulu ? '1' : '0');
-    if (this.voulu) this.demarrer();
-    else if (this.ctx) { this.actif = false; this.sortie.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); }
-    return this.voulu;
-  }
-  veille(cachee) {
-    if (!this.ctx) return;
-    if (cachee) this.ctx.suspend().catch(() => {}); else if (this.actif) this.ctx.resume().catch(() => {});
-  }
-  monter() {
-    const c = this.ctx;
-    this.sortie = c.createGain(); this.sortie.gain.value = 0;
-    const limiteur = c.createDynamicsCompressor();
-    this.sortie.connect(limiteur); limiteur.connect(c.destination);
-    // Nappe : trois notes, deux voix légèrement désaccordées par note, adoucies par un filtre qui s'ouvre avec la chaîne.
-    this.filtre = c.createBiquadFilter(); this.filtre.type = 'lowpass'; this.filtre.frequency.value = 520; this.filtre.Q.value = 0.6;
-    const nappe = c.createGain(); nappe.gain.value = 0.0001; nappe.gain.setTargetAtTime(1, c.currentTime, 2.5);
-    this.filtre.connect(nappe); nappe.connect(this.sortie);
-    this.voix = [];
-    ACCORDS[0].forEach((f, i) => {
-      for (const d of [-6, 7]) {
-        const o = c.createOscillator(), g = c.createGain();
-        o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = d; g.gain.value = i === 0 ? 0.05 : 0.034;
-        o.connect(g); g.connect(this.filtre); o.start();
-        this.voix.push({ o, i });
-      }
-    });
-    // Fond d'eau : un grondement sourd en boucle.
-    const n = c.sampleRate * 2, buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
-    let b = 0;
-    for (let i = 0; i < n; i++) { b = b * 0.985 + (Math.random() * 2 - 1) * 0.015; d[i] = b * 5 * Math.min(1, i / 2000, (n - i) / 2000); }
-    const eau = c.createBufferSource(), ge = c.createGain();
-    eau.buffer = buf; eau.loop = true; ge.gain.value = 0.16;
-    eau.connect(ge); ge.connect(this.sortie); eau.start();
-  }
-  maj(dt) {
-    if (!this.actif) return;
-    this.duree += dt;
-    if (this.duree < 4.8) return;
-    this.duree = 0;
-    this.accord = (this.accord + 1) % ACCORDS.length;
-    const t = this.ctx.currentTime;
-    this.voix.forEach((v) => v.o.frequency.setTargetAtTime(ACCORDS[this.accord][v.i], t, 0.5));
-  }
-  /** La musique s'éclaircit quand la chaîne monte. */
-  intensite(chaine) { if (this.actif) this.filtre.frequency.setTargetAtTime(520 + chaine * 240, this.ctx.currentTime, 0.4); }
-  note(freq, duree, volume = 0.12, type = 'sine', glisse = 0, dans = 0) {
-    if (!this.actif) return null;
-    const t = this.ctx.currentTime + dans, o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t);
-    if (glisse) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + glisse), t + duree);
-    g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.0001, t + duree);
-    o.connect(g); g.connect(this.sortie); o.start(t); o.stop(t + duree + 0.02);
-    return o;
-  }
-  souffle(duree, volume, freq) {
-    if (!this.actif) return;
-    const c = this.ctx, n = Math.floor(c.sampleRate * duree), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
-    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = buf; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = volume;
-    s.connect(f); f.connect(g); g.connect(this.sortie); s.start();
-  }
-  battement(q, chaine) {
-    this.souffle(0.16, 0.22, q === 2 ? 1500 : 850);
-    if (q === 0) { this.note(150, 0.16, 0.08, 'triangle', -40); return; }
-    const f = GAMME[Math.min(chaine, GAMME.length - 1)];
-    this.note(f, q === 2 ? 0.42 : 0.25, q === 2 ? 0.11 : 0.07, 'triangle');
-    if (q === 2) this.note(f * 2, 0.3, 0.035);
-  }
-  /** Petit « tic » à l'instant idéal du prochain battement : le rythme s'entend autant qu'il se voit. */
-  guide(dans) {
-    if (this.tic) { try { this.tic.stop(); } catch (_) { /* déjà joué */ } }
-    this.tic = dans > 0.05 ? this.note(1320, 0.04, 0.03, 'sine', 0, dans) : null;
-  }
-  touche() { this.note(520, 0.07, 0.05, 'sine', 420); } // petite bulle sous le doigt, pour chaque bouton
-  anneau() { this.note(660, 0.12, 0.08); this.note(990, 0.18, 0.07, 'sine', 0, 0.07); }
-  plouf() { this.souffle(0.5, 0.35, 1800); }
-  bip(haut) { this.note(haut ? 880 : 440, haut ? 0.5 : 0.16, 0.12, 'triangle'); }
-  choc() { this.note(110, 0.25, 0.16, 'sawtooth', -60); }
-  // Une perle : un tintement clair, plus haut à chaque perle prise dans le même tour. Une veine : un souffle qui s'ouvre.
-  perle(rang) { const f = 880 * Math.pow(1.122, Math.min(9, rang)); this.note(f, 0.16, 0.09, 'triangle'); this.note(f * 1.5, 0.28, 0.08, 'sine', 0, 0.06); this.note(f * 2, 0.34, 0.05, 'sine', 0, 0.12); }
-  veine() { this.souffle(0.9, 0.22, 3200); this.note(330, 0.5, 0.05, 'sine', 330); }
-  derape() { this.souffle(0.4, 0.12, 2300); }
-  secret() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.note(f, 0.32, 0.08, 'triangle', 0, i * 0.08)); }
-  // Le requin : deux notes graves qui montent quand il arrive, un claquement sourd s'il mord, un souffle qui file si on l'esquive.
-  requin() { [82, 87, 82, 87].forEach((f, i) => this.note(f, 0.34, 0.2, 'sawtooth', 0, i * 0.3)); }
-  morsure() { this.note(140, 0.32, 0.22, 'sawtooth', -100); this.note(70, 0.4, 0.2, 'square', -30, 0.04); this.souffle(0.35, 0.4, 900); }
-  esquive(parfaite) { this.souffle(0.45, 0.3, 2600); (parfaite ? [659, 880, 1319] : [659, 880]).forEach((f, i) => this.note(f, 0.22, 0.09, 'triangle', 0, i * 0.07)); }
-  coeur() { this.note(62, 0.16, 0.22); this.note(55, 0.2, 0.18, 'sine', 0, 0.2); }
-  tour() { [523, 659, 784].forEach((f, i) => this.note(f, 0.2, 0.09, 'triangle', 0, i * 0.09)); }
-  reussi() { [587, 740, 880, 1175].forEach((f, i) => this.note(f, 0.3, 0.09, 'triangle', 0, i * 0.11)); }
-}
+// Le son et la musique vivent dans son.js : une partition adaptative calée sur le rythme de nage.
 
 // ------------------------------------------------------------------ carnet de test
 // Ce que le joueur a fait, gardé sur l'appareil seulement : rien n'est envoyé nulle part.
@@ -266,7 +152,7 @@ class Partie {
     this.requin = new Predateur(this.piste);
     this.requinAvant = null; this.danger = 0; this.secousse = 0;
     this.requinsVus = Number(memoire(CLE_REQUIN)) || 0; // les trois premières fois, l'alerte dit quoi faire
-    this.sons = new Sons();
+    this.sons = new Sons({ muet: MUET, sourd: SOURD, lire: () => memoire(CLE_SON), ecrire: (v) => memoire(CLE_SON, v) });
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
     this.ecran = 'titre';        // titre, lagon, garage, jeu
     this.etat = 'decompte';      // decompte, course, arrivee
@@ -321,7 +207,7 @@ class Partie {
         const texte = perdue ? 'Chaîne perdue' : q === 2 ? (m.chain >= 2 ? 'Parfait ×' + m.chain : 'Parfait') : q === 1 ? 'Bon' : 'Raté';
         this.afficherQualite(texte, q === 2 ? 'or' : q === 1 ? 'blanc' : 'rate');
         this.sons.battement(q, m.chain);
-        this.sons.intensite(m.chain);
+        this.sons.intensite(m.chain); if (q === 2) this.cam.coup = Math.max(this.cam.coup || 0, 1.8);
         this.sons.guide(m.T.beatPeriod - (m.clock - m.lastKickTime));
         vibrer(q === 2 ? 18 : q === 1 ? 8 : 0);
         this.chaineMax = Math.max(this.chaineMax, m.chain);
@@ -799,6 +685,7 @@ class Partie {
     this.auDepart();
     this.etat = 'decompte';
     this.decompte = this.demo ? 0.6 : DECOMPTE;
+    if (!this.demo) this.sons.montee(DECOMPTE);
   }
 
   // ------------------------------------------------------------------ apprentissage en jouant
@@ -864,7 +751,7 @@ class Partie {
       if (this.decompte <= 0) {
         this.etat = 'course';
         m.armerDepart();
-        if (!this.demo) { this.dire('GO !', 'or', 0.9, 'grand'); this.sons.bip(true); }
+        if (!this.demo) { this.dire('GO !', 'or', 0.9, 'grand'); this.sons.bip(true); this.sons.depart(); }
       }
       return;
     }
@@ -948,8 +835,8 @@ class Partie {
       const ec = faits < TOURS ? this.ecartFantome() : null;
       el.passage.textContent = 'Tour ' + faits + '   ' + formatTemps(t) + (ec === null ? '' : '   ' + formatEcart(ec));
       this.passage.jusqua = this.horloge + 3;
-      this.sons.tour();
-      if (faits >= TOURS) { this.finir(); return; }
+      if (faits >= TOURS) { this.sons.arrivee(); this.finir(); return; }
+      this.sons.tour(faits === TOURS - 1);
     }
     this.tour = clamp(this.toursFaits + 1, 1, TOURS);
   }
@@ -978,7 +865,7 @@ class Partie {
       const axe = lx * a.t.x + ly * a.t.y + lz * a.t.z;
       if (!a.prise && this.cotesPerles[i] !== null && Math.sign(axe) !== Math.sign(this.cotesPerles[i]) && Math.abs(axe) < 3 && lx * lx + ly * ly + lz * lz - axe * axe < a.rayon * a.rayon) {
         E.prendre(i);
-        m.elan(ELAN_PERLE, GLISSE_PERLE);
+        m.elan(ELAN_PERLE, GLISSE_PERLE); this.cam.coup = 3.5;
         this.perles++;
         this.dire('Perle  +' + ELAN_PERLE + ' m/s', 'or', 0.9, 'moyen');
         this.sons.perle(this.perlesTour++); vibrer(18);
@@ -1434,13 +1321,15 @@ class Partie {
       c.pret = true;
     }
     // La caméra suit la route réelle, pas le nez : quand Nao dérape, on le voit de travers.
-    c.yaw = amortirAngle(c.yaw, m.capRoute, c.vy, 0.16, dt);
+    c.yaw = amortirAngle(c.yaw, m.capRoute, c.vy, 0.13, dt);
     c.pitch = amortirAngle(c.pitch, m.airborne ? -6 : m.pitch * 0.55, c.vp, 0.25, dt);
     c.dist += ((m.airborne ? DISTANCE_AIR : DISTANCE + 0.9 * c.alerte + 0.7 * invLerp(12, 21, m.vitesseMonde)) - c.dist) * (1 - Math.exp(-4 * dt));
     const roulis = m.airborne ? 0 : clamp(-m.yawRate / 150 * 13, -13, 13);
     c.roll += (roulis - c.roll) * (1 - Math.exp(-5 * dt));
     // Le champ s'ouvre avec la vitesse, et encore un peu dans une veine : on sent l'élan.
-    c.fov += (lerp(60, 76, invLerp(8, 15, m.vitesseMonde)) + 9 * invLerp(16, 23, m.vitesseMonde) - c.fov) * (1 - Math.exp(-3.5 * dt));
+    // Chaque battement parfait et chaque perle donnent un petit coup de champ : l'élan se voit.
+    c.coup = Math.max(0, (c.coup || 0) - dt * 7);
+    c.fov += (lerp(60, 78, invLerp(8, 16, m.vitesseMonde)) + 10 * invLerp(17, 26, m.vitesseMonde) - c.fov) * (1 - Math.exp(-3.5 * dt));
 
     voulue(d);
     // La caméra reste du même côté de la surface que le dauphin.
@@ -1461,7 +1350,7 @@ class Partie {
     let px = amortir(cam.position.x, d.x, c.px, 0.15, dt), py = amortir(cam.position.y, d.y, c.py, 0.15, dt), pz = amortir(cam.position.z, d.z, c.pz, 0.15, dt);
     if (m.airborne) py = Math.max(py, 0.3);
     else if (fy < -0.35) py = Math.min(py, -0.2);
-    let vx = fx + d.fx * 2.5, vy = fy + d.fy * 2.5 + 0.35, vz = fz + d.fz * 2.5, champ = c.fov, roulisCam = c.roll;
+    let vx = fx + d.fx * 2.5, vy = fy + d.fy * 2.5 + 0.35, vz = fz + d.fz * 2.5, champ = c.fov + c.coup, roulisCam = c.roll;
 
     // Plans de présentation : une vue à la troisième personne. La caméra se tient derrière Nao, plus loin et plus haut
     // qu'en course, et regarde devant lui : c'est le récif qu'on montre, avec lui dedans. Au décompte elle vient se ranger
@@ -1658,9 +1547,22 @@ class Partie {
     }
   }
 
+  /** Dit à la musique où en est la course : elle suit la chaîne, la vitesse, l'air libre, le requin et le dernier tour. */
+  sonner(dt) {
+    const m = this.moteur, q = this.requin, p = m.pos, enJeu = !this.demo && this.ecran === 'jeu', course = enJeu && (this.etat === 'course' || this.etat === 'ecole');
+    this.sons.etat({
+      mode: !enJeu ? 'menu' : this.enPause || this.reprise > 0 ? 'pause' : course ? 'course' : this.etat === 'arrivee' ? 'arrivee' : 'decompte',
+      chaine: m.chain, vitesse: m.vitesseMonde, air: course && m.airborne,
+      dernierTour: this.etat === 'course' && this.toursFaits >= TOURS - 1,
+      requin: course && q.actif && q.etat !== 'fuite' ? clamp01(1.15 - q.distance / REQUIN.avance) : 0,
+      galerie: enJeu && p.z < -27 && p.y < -3 && distGalerie(p.x, p.z) < 3,
+    }, dt);
+    this.sons.maj();
+  }
+
   /** Fait vivre le jeu pendant dt secondes : la simulation à pas fixes, puis une image. En pause, tout attend. */
   avancer(dt) {
-    this.sons.maj(dt);
+    this.sonner(dt);
     if (this.enPause) { this.image(0, this.alpha ?? 1); return; }
     this.horloge += dt;
     if (this.reprise > 0) {

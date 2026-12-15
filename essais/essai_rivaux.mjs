@@ -52,8 +52,8 @@ for (const [nom, texte, attendu] of [
 verifier('quatre rivaux, du plus lent au plus rapide', RIVAUX.length === 4 && RIVAUX.every((x, k) => k === 0 || x.vise < RIVAUX[k - 1].vise));
 verifier('les primes montent avec la difficulté', RIVAUX.every((x, k) => k === 0 || x.prime > RIVAUX[k - 1].prime));
 verifier('chacun a un nom, une devise et une robe complète', RIVAUX.every((x) => x.nom && x.devise && ['dos', 'dosFonce', 'ventre', 'flamme', 'iris', 'irisFonce'].every((c) => Array.isArray(x.robe[c]) && x.robe[c].length === 3) && ['lueur', 'motif', 'brillance'].every((c) => typeof x.robe[c] === 'number')));
-// Repères : bronze 1:22, argent 1:10, or 1:00 (voir MEDAILLES dans js/main.js).
-verifier('le premier est plus lent que le bronze, le dernier plus rapide que l\'or', pim.vise > 82 && maia.vise < 82 && maia.vise > 70 && kai.vise < 70 && kai.vise > 60 && orage.vise < 60);
+// Repères : bronze 1:17, argent 1:06, or 0:56 (voir MEDAILLES dans js/main.js).
+verifier('le premier est plus lent que le bronze, le dernier plus rapide que l\'or', pim.vise > 77 && maia.vise < 77 && maia.vise > 66 && kai.vise < 66 && kai.vise > 56 && orage.vise < 56);
 
 // Les courses enregistrées
 const courses = JSON.parse(readFileSync(new URL('../modeles/rivaux.json', import.meta.url), 'utf8'));
@@ -77,7 +77,7 @@ for (const x of RIVAUX) {
   verifier(x.nom + ' : son temps est celui annoncé', c.temps === x.vise, c.temps + ' s');
   verifier(x.nom + ' : les images couvrent toute la course', Math.abs((n + 1) * c.pas - c.temps) < 0.01 && c.pas > 0.088 && c.pas < 0.112, n + ' images, une toutes les ' + c.pas + ' s');
   verifier(x.nom + ' : part de la ligne et boucle trois tours', d0 < 2.5 && somme > L * 3 - 20 && somme < L * 3 + 2, 'à ' + d0.toFixed(2) + ' m de la ligne, ' + somme.toFixed(0) + ' m sur ' + (L * 3).toFixed(0));
-  verifier(x.nom + ' : avance sans à-coup', recul > -0.5 && saut < 2.2 && hors === 0, 'plus grand pas ' + saut.toFixed(2) + ' m');
+  verifier(x.nom + ' : avance sans à-coup', recul > -0.5 && saut < 2.8 && hors === 0, 'plus grand pas ' + saut.toFixed(2) + ' m');
 }
 verifier('aucune course en trop dans le fichier', Object.keys(courses).length === RIVAUX.length);
 

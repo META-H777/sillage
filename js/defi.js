@@ -37,7 +37,7 @@ export const DEFIS = [
     essai: (v) => v + (v > 1 ? ' entrées propres' : ' entrée propre'),
   },
   {
-    id: 'tour', nom: 'Tour éclair', cibles: [30, 26.5, 23.5, 21.5], moinsCestMieux: true,
+    id: 'tour', nom: 'Tour éclair', cibles: [28, 25, 22, 20.2], moinsCestMieux: true,
     texte: (c) => 'Boucle un tour en moins de ' + secondes(c) + '.',
     valeur: (k) => k.meilleurTour, reussi: (v, c) => v < c,
     suivi: (v, c) => Number.isFinite(v) ? 'tour en ' + secondes(v) + ' (visé ' + secondes(c) + ')' : 'un tour sous ' + secondes(c),

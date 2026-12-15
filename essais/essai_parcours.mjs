@@ -116,10 +116,10 @@ P.forEach((p) => {
   if (p.galerie) return;
   // Partir de la trajectoire, vingt mètres avant, et viser la perle puis un point juste derrière elle.
   const enSaut = p.p.y > 0, raccourci = p.nom.includes('raccourci');
-  const d = raccourci ? { x: p.p.x, y: -6.8, z: 11, cap: 180 } : surLaLigne(p.s - (enSaut ? 10 : 20));
-  if (enSaut) d.y = -5;
+  const d = raccourci ? { x: p.p.x, y: -6.8, z: 11, cap: 180 } : surLaLigne(p.s - (enSaut ? 8 : 20));
+  if (enSaut) d.y = -3;
   const derriere = { x: p.p.x + p.t.x * 3, y: p.p.y + p.t.y * 3, z: p.p.z + p.t.z * 3 };
-  const r = nager(d, d.cap, enSaut ? 13.5 : 11, [p.p, derriere], { secondes: 6, pres: 1.0 });
+  const r = nager(d, d.cap, enSaut ? 13.5 : 11, [p.p, derriere], { secondes: 6, pres: 1.0, battre: !enSaut });
   verifier('la perle « ' + p.nom + ' » se prend', traverse(r.trace, p) && r.chocs === 0, (traverse(r.trace, p) ? 'prise' : 'manquée') + ', ' + r.chocs + ' choc(s)' + (enSaut ? ', sommet du saut ' + f(Math.max(...r.trace.map((q) => q.y))) + ' m' : ''));
 });
 
