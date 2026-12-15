@@ -351,6 +351,17 @@ export class Moteur {
     this.monde.degager(p, rayon);
   }
 
+  /** Un coup qui ne vient pas d'un mur (la morsure du requin) : il ne reste que la part « garde » de la vitesse, la série tombe, et Nao reste sonné un instant. */
+  mordre(garde, sonne = 0) {
+    if (this.airborne) { this.airVel.x *= garde; this.airVel.z *= garde; }
+    else { this.speed *= garde; this.pendingImpulse = 0; }
+    this.chain = 0;
+    if (sonne > 0) this.stunUntil = Math.max(this.stunUntil, this.clock + sonne);
+  }
+
+  /** Un élan offert (l'esquive réussie) : il se libère comme celui d'un battement. */
+  elan(gain) { this.pendingImpulse += gain; }
+
   choc(angle, hit) {
     const T = this.T;
     if (angle < T.grazeAngle) return;

@@ -7,6 +7,7 @@ import { Commandes } from './commandes.js';
 import { Garage, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
 import { Defis, formatReste } from './defi.js';
 import { Rivaux, RIVAUX, rival, formatAvance } from './rivaux.js';
+import { Predateur, REQUIN } from './predateur.js';
 
 const DT = 1 / 60;
 const TOURS = 3;
@@ -20,6 +21,7 @@ const CLE_CARNET = 'sillage.carnet';
 const CLE_GARAGE = 'sillage.garage';
 const CLE_DEFI = 'sillage.defi';
 const CLE_RIVAUX = 'sillage.rivaux';
+const CLE_REQUIN = 'sillage.requin';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
 const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 105 }, { nom: 'argent', titre: 'Argent', temps: 92 }, { nom: 'or', titre: 'Or', temps: 82 }];
@@ -28,9 +30,9 @@ const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } c
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('rivaux')) {
+if (!document.getElementById('repere-requin')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === 'rivaux'; sessionStorage.setItem('sillage.rechargee', 'rivaux'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'requin'; sessionStorage.setItem('sillage.rechargee', 'requin'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -47,7 +49,7 @@ const el = {
   defi: $('defi'), ouvrirDefi: $('ouvrir-defi'), defiNom: $('defi-nom'), defiTexte: $('defi-texte'), defiGain: $('defi-gain'), defiSerie: $('defi-serie'),
   defiEtat: $('defi-etat'), defiJouer: $('defi-jouer'), defiFermer: $('defi-fermer'), defiSuivi: $('defi-suivi'),
   rivaux: $('rivaux'), ouvrirRivaux: $('ouvrir-rivaux'), rivauxResume: $('rivaux-resume'), rivauxListe: $('rivaux-liste'), rivalTexte: $('rival-texte'),
-  rivalDefier: $('rival-defier'), rivauxFermer: $('rivaux-fermer'), nomRival: $('nom-rival'),
+  rivalDefier: $('rival-defier'), rivauxFermer: $('rivaux-fermer'), nomRival: $('nom-rival'), danger: $('danger'), repere: $('repere-requin'), repereMetres: $('repere-metres'),
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
   garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
   garageAction: $('garage-action'), arriveeGain: $('arrivee-gain'), gainTotal: $('gain-total'), gainDetail: $('gain-detail'), versGarage: $('vers-garage'),
@@ -184,6 +186,10 @@ class Sons {
   plouf() { this.souffle(0.5, 0.35, 1800); }
   bip(haut) { this.note(haut ? 880 : 440, haut ? 0.5 : 0.16, 0.12, 'triangle'); }
   choc() { this.note(110, 0.25, 0.16, 'sawtooth', -60); }
+  // Le requin : deux notes graves qui montent quand il arrive, un claquement sourd s'il mord, un souffle qui file si on l'esquive.
+  requin() { [82, 87, 82, 87].forEach((f, i) => this.note(f, 0.34, 0.2, 'sawtooth', 0, i * 0.3)); }
+  morsure() { this.note(140, 0.32, 0.22, 'sawtooth', -100); this.note(70, 0.4, 0.2, 'square', -30, 0.04); this.souffle(0.35, 0.4, 900); }
+  esquive(parfaite) { this.souffle(0.45, 0.3, 2600); (parfaite ? [659, 880, 1319] : [659, 880]).forEach((f, i) => this.note(f, 0.22, 0.09, 'triangle', 0, i * 0.07)); }
   coeur() { this.note(62, 0.16, 0.22); this.note(55, 0.2, 0.18, 'sine', 0, 0.2); }
   tour() { [523, 659, 784].forEach((f, i) => this.note(f, 0.2, 0.09, 'triangle', 0, i * 0.09)); }
   reussi() { [587, 740, 880, 1175].forEach((f, i) => this.note(f, 0.3, 0.09, 'triangle', 0, i * 0.11)); }
@@ -247,6 +253,9 @@ class Partie {
     this.rendu = new Rendu(el.jeu, this.piste);
     this.commandes = new Commandes(el.zone);
     this.pilote = new Pilote(this.moteur, this.piste);
+    this.requin = new Predateur(this.piste);
+    this.requinAvant = null; this.danger = 0; this.secousse = 0;
+    this.requinsVus = Number(memoire(CLE_REQUIN)) || 0; // les trois premières fois, l'alerte dit quoi faire
     this.sons = new Sons();
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
     this.ecran = 'titre';        // titre, lagon, garage, jeu
@@ -421,7 +430,7 @@ class Partie {
     el.carnetNouveau.addEventListener('click', () => {
       // Remet l'appareil à neuf pour le testeur suivant : apprentissage, record, fantôme et carnet.
       this.fige = true; // plus rien ne doit être réécrit pendant le rechargement
-      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE, CLE_DEFI, CLE_RIVAUX].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE, CLE_DEFI, CLE_RIVAUX, CLE_REQUIN].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
       location.reload();
     });
     window.addEventListener('keydown', (e) => {
@@ -735,6 +744,10 @@ class Partie {
     this.cotes = this.rendu.anneaux.map(() => null);
     this.chaineMax = 0; this.chainePrec = 0; this.anneauxPasses = 0; this.battementPrec = -10;
     this.chocs = 0; this.propres = 0; this.defiVu = ''; this.defiProchain = 0;
+    // Le requin ne rôde qu'en course : ni dans la promenade des menus, ni à l'école (qui ne le fait jamais avancer).
+    this.requin.armer();
+    if (this.demo) this.requin.ranger();
+    this.requinAvant = null; this.danger = 0; this.secousse = 0;
     this.commandes.vider();
     this.cam.pret = false;
     this.cam.face = 0;
@@ -846,6 +859,7 @@ class Partie {
       } else c = this.auto ? this.pilote.lire() : this.commandes.lire();
       m.pas(c, DT);
       this.securiteFond();
+      if (!this.demo) this.pasRequin();
       this.tics++;
       this.temps = this.tics * DT;
       this.suivreProgres();
@@ -859,6 +873,32 @@ class Partie {
     c.kick = false; c.spin = 0;
     m.pas(c, DT);
     this.securiteFond();
+  }
+
+  /** La rencontre avec le requin : l'alerte, puis la morsure ou l'esquive (voir js/predateur.js). */
+  pasRequin() {
+    const m = this.moteur, q = this.requin, r = this.rendu;
+    this.requinAvant = q.actif ? q.pose : null;
+    const ev = q.pas(DT, m.pos, this.dernierS, m.speed, m.airborne);
+    if (!ev) return;
+    if (ev.type === 'alerte') {
+      if (this.requinsVus < 3 && !this.auto) {
+        this.dire('Requin ! Écarte-toi quand il charge', 'rouge', 2.2, 'moyen');
+        memoire(CLE_REQUIN, String(++this.requinsVus));
+      } else this.dire('Requin !', 'rouge', 1.3, 'grand');
+      this.sons.requin(); vibrer(40);
+    } else if (ev.type === 'morsure') {
+      m.mordre(ev.garde, ev.sonne);
+      this.dire('Mordu !  −' + Math.round((1 - ev.garde) * 100) + ' % de vitesse', 'rouge', 1.3, 'moyen');
+      this.sons.morsure(); this.sons.intensite(0); vibrer([70, 40, 110]);
+      this.chainePrec = 0; this.secousse = 1; this.danger = 1.6;
+      r.gerbe(m.pos.x, m.pos.y, m.pos.z, 34, 3.2, 0);
+    } else if (ev.type === 'esquive') {
+      m.elan(ev.gain);
+      this.dire((ev.parfaite ? 'Esquive parfaite  +' : 'Esquive  +') + ev.gain + ' m/s', ev.parfaite ? 'or' : 'lagon', 1.3, 'moyen');
+      this.sons.esquive(ev.parfaite); vibrer(ev.parfaite ? [20, 30, 20] : 20);
+      r.gerbe(q.x, q.y, q.z, 22, 2.6, 0); // sa gueule claque dans le vide
+    }
   }
 
   securiteFond() {
@@ -912,6 +952,7 @@ class Partie {
 
   finir() {
     this.etat = 'arrivee';
+    this.requin.ranger();
     const avant = medailles(this.record);
     this.nouveauRecord = !(this.record > 0) || this.temps < this.record;
     if (this.nouveauRecord) {
@@ -1107,6 +1148,16 @@ class Partie {
     const x = a.x + (m.pos.x - a.x) * alpha, y = a.y + (m.pos.y - a.y) * alpha, z = a.z + (m.pos.z - a.z) * alpha;
     const yaw = a.yaw + deltaAngle(a.yaw, m.yaw) * alpha, pitch = a.pitch + (m.pitch - a.pitch) * alpha;
 
+    // Le requin, montré entre deux pas de simulation comme Nao ; et le rouge qui gagne les bords de l'écran quand il approche.
+    if (r.vie) {
+      const q = this.requin, b = q.pose, av = this.requinAvant;
+      if (b.actif && av && av.actif) { b.x = av.x + (b.x - av.x) * alpha; b.y = av.y + (b.y - av.y) * alpha; b.z = av.z + (b.z - av.z) * alpha; b.cap = av.cap + deltaAngle(av.cap, b.cap) * alpha; }
+      r.vie.montrerRequin(b, dt);
+      const menace = q.actif && q.etat !== 'fuite' && this.etat === 'course' ? clamp01(1.15 - q.distance / REQUIN.avance) * (0.55 + 0.2 * Math.sin(this.horloge * 12)) : 0;
+      this.danger = Math.max(menace, this.danger - dt * 2.2);
+      if (el.danger) { const o = clamp01(this.danger).toFixed(2); if (el.danger.style.opacity !== o) el.danger.style.opacity = o; }
+    }
+
     // Nao : roulis dans les virages, vrille, ondulation calée sur les battements.
     const v = this.visuel;
     const cibleInclin = m.airborne ? 0 : clamp(-m.yawRate / 130 * 40, -40, 40);
@@ -1167,6 +1218,7 @@ class Partie {
     this.fantome();
     this.camera(dt, x, y, z);
     this.etiquetteRival();
+    this.repereRequin();
     this.infos(dt);
     this.sequenceFin();
     const sJoueur = this.piste.projeter(m.pos);
@@ -1258,6 +1310,23 @@ class Partie {
   }
 
   /** Le nom du rival, posé au-dessus de lui à l'écran : on le reconnaît de loin, il s'efface de près et au-delà de 60 m. */
+  /** Le repère du requin : un losange rouge posé sur lui à l'écran, avec les mètres qui restent. Nao le cache souvent, le repère jamais. */
+  repereRequin() {
+    if (!el.repere) return;
+    const q = this.requin, montre = q.actif && q.etat !== 'fuite' && this.etat === 'course' && q.distance > 2.5;
+    if (el.repere.hidden !== !montre) el.repere.hidden = !montre;
+    if (!montre) return;
+    const cam = this.rendu.camera, v = this._w || (this._w = cam.position.clone());
+    cam.updateMatrixWorld();
+    v.set(q.x, q.y + 1.1, q.z).project(cam);
+    const devant = v.z > -1 && v.z < 1;
+    const x = devant ? clamp(v.x, -0.86, 0.86) : 0, y = devant ? clamp(v.y, -0.5, 0.62) : 0.3;
+    el.repere.style.transform = 'translate(' + ((x * 0.5 + 0.5) * el.hud.clientWidth).toFixed(1) + 'px,' + ((0.5 - y * 0.5) * el.hud.clientHeight).toFixed(1) + 'px) translate(-50%, -100%)';
+    el.repere.dataset.charge = q.etat === 'charge' ? '1' : '0';
+    const metres = Math.max(0, Math.round(q.distance)) + ' m';
+    if (el.repereMetres.textContent !== metres) el.repereMetres.textContent = metres;
+  }
+
   etiquetteRival() {
     if (!el.nomRival) return;
     const rv = this.rendu.rival, montre = !!(rv && rv.visible && this.rival && this.rivalPos);
@@ -1282,10 +1351,13 @@ class Partie {
     const voulue = (out) => {
       const cy = Math.cos(c.yaw * DEG), sy = Math.sin(c.yaw * DEG), cp = Math.cos(c.pitch * DEG), sp = Math.sin(c.pitch * DEG);
       out.fx = -sy * cp; out.fy = sp; out.fz = cy * cp;
-      out.x = fx - out.fx * c.dist; out.y = fy - out.fy * c.dist + HAUTEUR; out.z = fz - out.fz * c.dist;
+      out.x = fx - out.fx * c.dist; out.y = fy - out.fy * c.dist + HAUTEUR + 1.0 * c.alerte; out.z = fz - out.fz * c.dist;
       return out;
     };
     const d = this._d || (this._d = {});
+    // Quand le requin arrive, la caméra prend un mètre de hauteur et un peu de recul : on le voit par-dessus Nao.
+    const menace = this.requin.actif && this.requin.etat !== 'fuite' && this.etat === 'course' ? 1 : 0;
+    c.alerte = c.pret ? (c.alerte || 0) + (menace - (c.alerte || 0)) * (1 - Math.exp(-3.5 * dt)) : 0;
     if (!c.pret) {
       c.yaw = m.yaw; c.pitch = 0; c.roll = 0; c.dist = DISTANCE; c.fov = 62;
       c.vy.v = c.vp.v = c.px.v = c.py.v = c.pz.v = 0;
@@ -1295,7 +1367,7 @@ class Partie {
     }
     c.yaw = amortirAngle(c.yaw, m.yaw, c.vy, 0.18, dt);
     c.pitch = amortirAngle(c.pitch, m.airborne ? -6 : m.pitch * 0.55, c.vp, 0.25, dt);
-    c.dist += ((m.airborne ? DISTANCE_AIR : DISTANCE) - c.dist) * (1 - Math.exp(-4 * dt));
+    c.dist += ((m.airborne ? DISTANCE_AIR : DISTANCE + 0.9 * c.alerte) - c.dist) * (1 - Math.exp(-4 * dt));
     const roulis = m.airborne ? 0 : clamp(-m.yawRate / 130 * 10, -10, 10);
     c.roll += (roulis - c.roll) * (1 - Math.exp(-5 * dt));
     c.fov += (lerp(62, 74, invLerp(7, 13, m.vitesseMonde)) - c.fov) * (1 - Math.exp(-3 * dt));
@@ -1368,6 +1440,12 @@ class Partie {
       cam.setViewOffset(W, H, W * c.ox, H * c.oy, W, H);
     } else if (cam.view && cam.view.enabled) cam.clearViewOffset();
 
+    if (this.secousse > 0) {
+      // La morsure secoue la caméra, un tiers de seconde.
+      const k = this.secousse * this.secousse * 0.28, t = this.horloge * 70;
+      px += Math.sin(t) * k; py += Math.sin(t * 1.31 + 1) * k; pz += Math.sin(t * 0.83 + 2) * k;
+      this.secousse = Math.max(0, this.secousse - dt * 3);
+    }
     cam.position.set(px, py, pz);
     cam.up.set(0, 1, 0);
     cam.lookAt(vx, vy, vz);

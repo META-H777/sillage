@@ -5,6 +5,7 @@ import { construireDecor } from './decor.js';
 import { COURANT, R, RACCOURCI_X, hauteur, distance, anneaux as listeAnneaux } from './recif.js';
 import { DEG, clamp, clamp01 } from './nage.js';
 import { sculpter, YEUX } from './nao.js';
+import { Vie } from './vie.js';
 
 const peinte = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); // couleur « écran », convertie pour le calcul
 const brute = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
@@ -104,6 +105,67 @@ vec3 eclairer(vec3 albedo, vec3 n, vec3 pos, vec3 V, float caust, float rim) {
   // Liseré chaud du côté du soleil couchant.
   float cote = sat(dot(n, Ls) * 0.6 + 0.4);
   c += rim * 1.6 * pow(f, 2.2) * cote * uSoleilCouleur * att * (albedo * 0.6 + 0.2);
+  return c;
+}
+`;
+
+// Le ciel du couchant, vu hors de l'eau : dégradé or-rose-mauve, gros soleil, nuages éclairés par dessous, îles à l'horizon,
+// premières étoiles au zénith. La voûte l'affiche, la mer le reflète (fin = 0 : version allégée pour le reflet).
+const CIEL = /* glsl */`
+uniform vec3 uSoleilCiel;
+vec3 ecran(vec3 c) { return pow(c, vec3(2.2)); }
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float bruit2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * bruit2(p); p = p * 2.03 + 17.3; a *= 0.5; }
+  return s;
+}
+// Hauteur des îles selon la direction du regard : de larges dos, découpés de petites crêtes.
+float iles(float az, float graine, float haut) {
+  float dos = bruit2(vec2(az * 2.3 + graine, graine * 0.7));
+  float crete = bruit2(vec2(az * 15.0 + graine * 3.0, 1.7));
+  return haut * smoothstep(0.48, 0.86, dos) * (0.62 + 0.38 * crete) * smoothstep(3.1, 2.5, abs(az));
+}
+vec3 cielDuSoir(vec3 dir, float fin) {
+  float h = max(dir.y, 0.0);
+  vec3 sun = normalize(uSoleilDir);
+  float s = sat(dot(dir, sun));
+  float cote = pow(sat(dot(normalize(dir.xz + 0.0001), normalize(sun.xz))), 3.0); // le côté du ciel où le soleil se couche
+  vec3 c = mix(ecran(vec3(1.0, 0.66, 0.34)), ecran(vec3(1.0, 0.48, 0.42)), smoothstep(0.0, 0.10, h));
+  c = mix(c, ecran(vec3(0.66, 0.42, 0.72)), smoothstep(0.06, 0.30, h));
+  c = mix(c, ecran(vec3(0.24, 0.28, 0.62)), smoothstep(0.24, 0.62, h));
+  c = mix(c, ecran(vec3(0.09, 0.12, 0.38)), smoothstep(0.55, 1.0, h));
+  c += ecran(vec3(1.0, 0.62, 0.22)) * cote * (1.0 - smoothstep(0.0, 0.35, h)) * 0.55;
+  c += uSoleilCiel * (pow(s, 5.0) * 0.22 + pow(s, 36.0) * 0.55);
+  // Premières étoiles, tout en haut.
+  vec2 e = dir.xz / (h + 0.25) * 46.0;
+  if (fin > 0.5) c += vec3(0.9, 0.95, 1.0) * step(0.9965, h21(floor(e))) * smoothstep(0.45, 0.85, h) * (0.6 + 0.4 * sin(uTemps * 2.0 + e.x));
+  // Nuages : une nappe vue en perspective, dorée du côté du soleil, mauve dans l'ombre.
+  vec2 q = dir.xz / (h + 0.11) * 0.62 + vec2(uTemps * 0.006, 0.0);
+  float n = fbm(q);
+  float couv = smoothstep(0.47, 0.70, n) * smoothstep(0.012, 0.085, h);
+  if (couv > 0.001) {
+    float lum = 0.55;
+    if (fin > 0.5) lum = sat(0.45 + (n - fbm(q + normalize(sun.xz) * 0.22)) * 4.5);
+    vec3 nuage = mix(ecran(vec3(0.42, 0.25, 0.44)), ecran(vec3(1.0, 0.70, 0.42)), lum);
+    nuage += uSoleilCiel * (pow(s, 3.0) * 0.45 + cote * 0.12) * lum;
+    nuage = mix(nuage, c, 0.35 * (1.0 - smoothstep(0.02, 0.22, h))); // au loin, ils se fondent dans la brume
+    c = mix(c, nuage, couv * mix(0.55, 0.92, fin));
+  }
+  // Le disque du soleil.
+  c += uSoleilCiel * smoothstep(0.99905, 0.99935, s) * 3.2 * (1.0 - couv * 0.75) * fin;
+  if (fin < 0.5) return c; // le reflet s'arrête là : ni disque net ni îles, que la houle brouillerait
+  // Les îles : une chaîne lointaine dans la brume, des îlots sombres devant.
+  float az = atan(dir.x, dir.z);
+  float loin = iles(az, 3.0, 0.058), pres = iles(az, 11.0, 0.030);
+  vec3 brumeIle = mix(ecran(vec3(0.62, 0.40, 0.56)), ecran(vec3(1.0, 0.62, 0.36)), cote * 0.7);
+  c = mix(c, brumeIle, smoothstep(loin + 0.002, loin - 0.002, dir.y) * 0.80 * step(0.0005, loin));
+  c = mix(c, ecran(vec3(0.20, 0.11, 0.24)) + uSoleilCiel * cote * 0.05, smoothstep(pres + 0.0015, pres - 0.0015, dir.y) * step(0.0005, pres));
   return c;
 }
 `;
@@ -460,6 +522,8 @@ function geometrie(tab) {
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _haut = new THREE.Vector3(0, 1, 0);
 
 /** Place un objet dont le nez est en +Z : cap, pente et roulis en degrés. */
+const _nao = new THREE.Vector3();
+
 export function poser(obj, x, y, z, yaw, pitch, roll) {
   const cy = Math.cos(yaw * DEG), sy = Math.sin(yaw * DEG), cp = Math.cos(pitch * DEG), sp = Math.sin(pitch * DEG);
   _z.set(-sy * cp, sp, cy * cp);
@@ -502,22 +566,17 @@ export class Rendu {
         varying vec3 vDir;
         void main() { vDir = position; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); }`,
       fragmentShader: /* glsl */`
-        uniform vec3 uHaut; uniform vec3 uHorizon; uniform vec3 uBas; uniform vec3 uSoleilCiel;
+        uniform vec3 uBas;
         varying vec3 vDir;
         ${COMMUN}
+        ${CIEL}
         void main() {
           vec3 dir = normalize(vDir);
           vec3 c;
           if (cameraPosition.y < 0.0) c = couleurEau(dir);
           else {
-            float h = dir.y;
-            c = mix(uHorizon, uHaut, pow(sat(h), 0.55));
-            c = mix(c, uBas, sat(-h * 5.0));
-            float s = sat(dot(dir, normalize(uSoleilDir)));
-            c += uSoleilCiel * (smoothstep(0.9975, 0.9985, s) * 2.0 + pow(s, 40.0) * 0.55 + pow(s, 6.0) * 0.18);
-            // Bandes de nuages stylisées près de l'horizon.
-            float bandes = sin(h * 46.0 + sin(dir.x * 5.0 + dir.z * 3.0) * 1.3);
-            c += vec3(0.25, 0.08, 0.10) * smoothstep(0.55, 0.95, bandes) * sat(1.0 - abs(h - 0.16) * 6.0);
+            c = cielDuSoir(dir, 1.0);
+            c = mix(c, uBas, sat(-dir.y * 8.0));
           }
           gl_FragColor = vec4(etalonner(c), 1.0);
           #include <colorspace_fragment>
@@ -556,9 +615,10 @@ export class Rendu {
         varying vec3 vPos;
         void main() { vec4 ws = modelMatrix * vec4(position, 1.0); vPos = ws.xyz; gl_Position = projectionMatrix * viewMatrix * ws; }`,
       fragmentShader: /* glsl */`
-        uniform vec3 uPeuProfond; uniform vec3 uCielHorizon; uniform vec3 uCielHaut; uniform vec3 uSoleilCiel;
+        uniform vec3 uPeuProfond; uniform vec3 uCielHorizon; uniform vec3 uCielHaut;
         varying vec3 vPos;
         ${COMMUN}
+        ${CIEL}
         void main() {
           vec3 toCam = cameraPosition - vPos;
           vec3 V = toCam / max(length(toCam), 0.0001);
@@ -578,13 +638,24 @@ export class Rendu {
             c += ride * (0.06 + 0.38 * fenetre) * vec3(0.75, 1.0, 1.0);
             a = 1.0;
           } else {
-            float fresnel = pow(1.0 - sat(V.y), 4.0);
-            vec3 refl = reflect(-V, vec3(0.0, 1.0, 0.0));
+            // Vue du dessus : la houle penche la surface, qui reflète le ciel du soir ; le soleil y trace un chemin de paillettes.
+            vec2 q = vPos.xz;
+            float t = uTemps, d = length(toCam);
+            vec2 g = vec2(1.0, 0.35) * cos(dot(q, vec2(0.55, 0.19)) + t * 1.1) * 0.10
+                   + vec2(-0.4, 1.0) * cos(dot(q, vec2(-0.31, 0.78)) + t * 1.4) * 0.08
+                   + vec2(0.8, -0.9) * cos(dot(q, vec2(1.7, -1.9)) + t * 2.3) * 0.05
+                   + vec2(ride - 0.3) * 0.10 * exp(-d * 0.06);
+            g *= 0.15 + 0.85 * exp(-d * 0.022); // au loin la mer se lisse : pas de fourmillement à l'horizon
+            vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+            vec3 refl = reflect(-V, n);
+            refl.y = abs(refl.y);
+            float fresnel = 0.05 + 0.95 * pow(1.0 - sat(dot(V, n)), 4.0);
+            vec3 masse = mix(uPeuProfond, uEauProfonde, 0.25);
+            c = mix(masse, cielDuSoir(refl, 0.0), fresnel);
             float s = sat(dot(refl, sun));
-            c = mix(uPeuProfond, uCielHorizon, fresnel * 0.85);
-            c += ride * 0.22 * mix(vec3(0.7, 1.0, 1.0), uSoleilCiel, fresnel);
-            c += uSoleilCiel * pow(s, 60.0) * (0.6 + ride * 2.0);
-            a = mix(0.72, 0.96, fresnel);
+            c += uSoleilCiel * (pow(s, 220.0) * 5.0 + pow(s, 26.0) * 0.30) * (0.55 + ride * 1.4 * exp(-d * 0.03));
+            c += ride * 0.10 * vec3(0.7, 1.0, 1.0) * (1.0 - fresnel);
+            a = mix(0.78, 0.98, fresnel);
           }
           c = brume(c, vPos);
           gl_FragColor = vec4(etalonner(c), a);
@@ -601,7 +672,6 @@ export class Rendu {
     this.construireFleches();
     this.construireCourant();
     this.construirePlancton();
-    this.construireBancs();
     this.construireParticules();
 
     // Ombre de Nao sur le fond : aide à juger la hauteur de nage.
@@ -822,64 +892,6 @@ export class Rendu {
     this.plancton.frustumCulled = false;
     this.plancton.renderOrder = 13;
     this.scene.add(this.plancton);
-  }
-
-  /** Bancs de petits poissons qui tournent au-dessus du récif. */
-  construireBancs() {
-    const pos = [], centre = [], param = [], col = [];
-    let s = 23;
-    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    const forme = [[0, 0, 0.2], [0, 0.075, 0], [0, -0.075, 0], [0, 0.075, 0], [0, 0, -0.13], [0, -0.075, 0], [0, 0, -0.13], [0, 0.08, -0.24], [0, -0.08, -0.24]];
-    const teintes = [[1.0, 0.55, 0.2], [1.0, 0.4, 0.6], [0.95, 0.85, 0.3], [0.5, 0.85, 1.0]];
-    const bancs = 9;
-    for (let b = 0; b < bancs; b++) {
-      const p = this.piste.pointA((b + 0.5) * this.piste.longueur / bancs);
-      const cx = p.x + (rnd() - 0.5) * 10, cz = p.z + (rnd() - 0.5) * 10;
-      const cy = clamp(p.y + 1.5 + rnd() * 2.5, -9, -1.5);
-      const t = teintes[b % teintes.length], sens = rnd() < 0.5 ? 1 : -1;
-      for (let i = 0; i < 26; i++) {
-        const rayon = 2.2 + rnd() * 2.6, phase = rnd() * 6.283, vit = sens * (0.35 + rnd() * 0.2), dh = (rnd() - 0.5) * 1.6;
-        const k = 0.8 + rnd() * 0.5;
-        for (const v of forme) {
-          pos.push(v[0] * k, v[1] * k, v[2] * k);
-          centre.push(cx, cy + dh, cz);
-          param.push(rayon, phase, vit);
-          col.push(t[0] * (0.8 + rnd() * 0.3), t[1] * (0.8 + rnd() * 0.3), t[2]);
-        }
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('aCentre', new THREE.Float32BufferAttribute(centre, 3));
-    g.setAttribute('aParam', new THREE.Float32BufferAttribute(param, 3));
-    g.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
-    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      uniforms: { ...U },
-      vertexShader: /* glsl */`
-        attribute vec3 aCentre; attribute vec3 aParam; attribute vec3 aCol; varying vec3 vPos; varying vec3 vC;
-        ${COMMUN}
-        void main() {
-          float a = aParam.y + uTemps * aParam.z;
-          vec3 c = aCentre + vec3(cos(a) * aParam.x, sin(a * 2.0 + aParam.y) * 0.35, sin(a) * aParam.x);
-          vec3 av = vec3(-sin(a), 0.0, cos(a)) * sign(aParam.z);
-          vec3 cote = vec3(av.z, 0.0, -av.x);
-          float queue = clamp(-position.z * 5.0, 0.0, 1.0);
-          vec3 p = c + av * position.z + vec3(0.0, position.y, 0.0) + cote * sin(uTemps * 11.0 + aParam.y * 5.0) * 0.05 * queue;
-          vPos = p; vC = aCol;
-          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
-        }`,
-      fragmentShader: /* glsl */`
-        varying vec3 vPos; varying vec3 vC;
-        ${COMMUN}
-        void main() {
-          vec3 c = vC * (uAmbHaut * 1.4 + uSoleilCouleur * 0.5 * exp(vPos.y * 0.05));
-          gl_FragColor = vec4(etalonner(brume(c, vPos)), 1.0);
-          #include <colorspace_fragment>
-        }`,
-      side: THREE.DoubleSide,
-    }));
-    m.frustumCulled = false;
-    this.scene.add(m);
   }
 
   /** Bulles et gouttes : une réserve de points animés un par un. */
@@ -1105,6 +1117,9 @@ export class Rendu {
 
   // ------------------------------------------------------------------ modèles
   async charger() {
+    // La vie du récif (poissons, crabes, bateaux, baleine, requin) : si son fichier manque, le jeu se joue sans elle.
+    this.vie = new Vie(THREE, this.scene, U, COMMUN, this.piste);
+    this.vie.charger().catch((e) => console.warn('vie du récif absente :', e.message));
     // Nao : sa forme vient d'un fichier JSON (nez vers +Z, dos vers +Y) ; sa robe est peinte par le shader.
     const rep = await fetch('./modeles/nao.json');
     if (!rep.ok) throw new Error('modèle introuvable : nao');
@@ -1216,6 +1231,7 @@ export class Rendu {
         }
       }
     }
+    if (this.vie && this.nao) { const e = this.nao.matrix.elements; this.vie.maj(dt, this.temps, _nao.set(e[12], e[13], e[14]), this.camera); }
     this.majParticules(dt);
     this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
