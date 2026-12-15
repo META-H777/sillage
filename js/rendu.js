@@ -4,6 +4,7 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.m
 import { construireDecor } from './decor.js';
 import { COURANT, R, RACCOURCI_X, hauteur, distance, anneaux as listeAnneaux } from './recif.js';
 import { DEG, clamp, clamp01 } from './nage.js';
+import { sculpter, YEUX } from './nao.js';
 
 const peinte = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); // couleur « écran », convertie pour le calcul
 const brute = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
@@ -112,12 +113,22 @@ const SURFACE_VS = /* glsl */`
 attribute vec4 couleur;
 #endif
 uniform float uBendAmp; uniform float uBendPhase; uniform float uSway;
+#ifdef NAO
+attribute vec3 repos; attribute vec3 normaleRepos; attribute float partie;
+uniform float uYeux;
+varying float vPartie; varying vec3 vForme;
+#endif
 varying vec3 vPos; varying vec4 vCol; varying vec2 vUv; varying vec3 vNor; varying vec3 vTeinte;
 varying vec3 vObj; varying vec3 vNob;
 ${COMMUN}
 void main() {
   vec3 p = position;
   vObj = position; vNob = normal;
+  #ifdef NAO
+    // La robe est peinte d'après la forme de départ du modèle ; la forme affichée, elle, est celle du personnage (voir js/nao.js).
+    vObj = repos; vNob = normaleRepos; vPartie = partie; vForme = position;
+    if (partie > 0.5 && uYeux < 0.5) p = vec3(0.0); // le fantôme n'a pas d'yeux
+  #endif
   #ifdef ONDULE
     // Ondulation du corps : nulle au nez, maximale à la queue.
     float w = clamp((0.45 - p.z) / 1.5, 0.0, 1.0);
@@ -152,7 +163,14 @@ void main() {
 const SURFACE_FS = /* glsl */`
 uniform sampler2D map; uniform vec3 uTeinte; uniform vec3 uEmission;
 uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite; uniform float uTranslu;
-uniform sampler2D uGrain; uniform float uGrainF; uniform vec4 uOeil;
+uniform sampler2D uGrain; uniform float uGrainF;
+uniform vec4 uYeuxPos;   // demi-écart, hauteur, avancée, rayon des yeux
+uniform float uYeuxAxe;  // au repos, l'oeil regarde un peu vers l'extérieur
+uniform vec3 uRegard;    // où regarde Nao : à sa gauche, vers le haut, et à quel point ses deux yeux fixent le même point
+uniform vec3 uPaupiere;  // clignement (0 ouvert, 1 fermé), joie (la paupière du bas remonte), froncement
+#ifdef NAO
+varying float vPartie; varying vec3 vForme;
+#endif
 uniform vec3 uDos; uniform vec3 uDosFonce; uniform vec3 uVentre; uniform vec3 uFlamme; uniform vec3 uIris; uniform vec3 uIrisFonce;
 uniform vec3 uRobeFx; // lueur de la flamme, motif (0 uni, 1 points lumineux, 2 rayures), brillance de la peau
 varying vec3 vPos; varying vec4 vCol; varying vec2 vUv; varying vec3 vNor; varying vec3 vTeinte;
@@ -211,33 +229,57 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil, out float lueur) {
     lueur = max(lueur, point * (0.6 + 0.4 * sin(uTemps * 2.2 + h * 40.0)));
   }
 
-  // L'oeil : blanc, iris bleu lagon, pupille marine, cerné de sombre.
   oeil = 0.0;
-  vec3 centre = vec3(sign(p.x) * uOeil.x, uOeil.y, uOeil.z);
-  vec3 axe = normalize(vec3(sign(p.x) * 0.80, 0.12, 0.50));
-  vec3 q = p - centre;
-  float prof = dot(q, axe);
-  vec3 plan = q - axe * prof;
-  vec3 hautO = normalize(vec3(0.0, 1.0, 0.0) - axe * axe.y);
-  vec2 e = vec2(dot(plan, normalize(cross(hautO, axe))) * sign(p.x), dot(plan, hautO)) / uOeil.w;
-  float re = length(e * vec2(1.0, 0.88));
-  if (abs(prof) < 0.12 && re < 1.5) {
-    float bord = smoothstep(1.22, 1.02, re);
-    vec3 o = lin(vec3(0.97, 0.98, 1.0)) * (0.82 + 0.18 * smoothstep(-0.9, 0.6, e.y));
-    vec2 ir = e - vec2(0.12, -0.02);
-    float ri = length(ir);
-    vec3 iris = mix(lin(uIris), lin(uIrisFonce), smoothstep(0.15, 0.72, ri + ir.y * 0.25));
-    o = mix(o, iris, smoothstep(0.74, 0.68, ri));
-    o = mix(o, lin(vec3(0.02, 0.04, 0.12)), smoothstep(0.40, 0.34, ri));
-    // Cerne sombre autour de l'oeil, plus épais en haut (la paupière).
-    float cerne = smoothstep(0.86, 0.98, re) * (0.6 + 0.4 * smoothstep(-0.2, 0.8, e.y));
-    o = mix(o, lin(vec3(0.10, 0.12, 0.34)), cerne);
-    // Deux reflets blancs peints, qui donnent le regard.
-    o += vec3(1.0) * (smoothstep(0.17, 0.10, length(ir - vec2(-0.20, 0.24))) + 0.7 * smoothstep(0.09, 0.05, length(ir - vec2(0.22, -0.22))));
-    c = mix(c, o, bord);
-    oeil = bord;
-    lueur *= 1.0 - bord;
-  }
+  return c;
+}
+
+// Le tour des yeux et les joues, posés sur la peau d'après la forme du personnage.
+vec3 visageNao(vec3 c, vec3 f) {
+  float s = f.x < 0.0 ? -1.0 : 1.0;
+  float dO = length(f - vec3(s * uYeuxPos.x, uYeuxPos.y, uYeuxPos.z)) / uYeuxPos.w;
+  c = mix(c, lin(uDosFonce) * 0.42, smoothstep(1.20, 1.03, dO) * 0.8);          // trait sombre au ras de l'oeil
+  float joue = length((f - vec3(s * 0.300, 0.020, 0.560)) * vec3(0.8, 1.35, 1.0));
+  c = mix(c, lin(vec3(1.0, 0.52, 0.60)), smoothstep(0.125, 0.02, joue) * 0.42);  // joue rosée
+  return c;
+}
+
+// Un oeil : une boule blanche, un grand iris, une pupille, deux reflets, et deux paupières qui peuvent se fermer.
+vec3 oeilNao(vec3 p, out float oeil) {
+  float s = p.x < 0.0 ? -1.0 : 1.0;
+  vec3 d = normalize(p - vec3(s * uYeuxPos.x, uYeuxPos.y, uYeuxPos.z));
+  vec3 axe = normalize(vec3(s * uYeuxAxe, 0.05, 1.0));
+  vec3 droite = normalize(cross(vec3(0.0, 1.0, 0.0), axe));
+  vec3 haut = cross(axe, droite);
+  vec3 l = vec3(dot(d, droite), dot(d, haut), dot(d, axe));   // le point, vu depuis l'oeil
+  // La direction du regard. Quand il fixe quelque chose, chaque oeil rattrape son écart naturel vers l'extérieur.
+  vec3 g = normalize(vec3(uRegard.x - s * uYeuxAxe * uRegard.z * 0.8, uRegard.y - 0.05 * uRegard.z, 1.0));
+  float a = acos(clamp(dot(l, g), -1.0, 1.0));
+  vec2 ir = l.xy - g.xy;
+
+  vec3 c = lin(vec3(0.97, 0.98, 1.0)) * (0.84 + 0.16 * smoothstep(-0.6, 0.5, l.y));
+  c *= 1.0 - 0.30 * smoothstep(0.80, 1.35, acos(clamp(l.z, -1.0, 1.0)));     // le blanc s'ombre vers l'orbite
+  vec3 iris = mix(lin(uIris) * 1.35, lin(uIrisFonce), smoothstep(-0.30, 0.34, ir.y));  // clair en bas, sombre en haut
+  iris = mix(iris, lin(uIrisFonce) * 0.45, smoothstep(0.50, 0.66, a));       // anneau sombre au bord de l'iris
+  c = mix(c, iris, smoothstep(0.68, 0.64, a));
+  c = mix(c, lin(vec3(0.015, 0.03, 0.10)), smoothstep(0.37, 0.32, a));       // pupille
+  c += vec3(1.0) * 1.6 * smoothstep(0.17, 0.12, length(ir - vec2(-0.22, 0.24)));
+  c += vec3(1.0) * 1.0 * smoothstep(0.08, 0.05, length(ir - vec2(0.24, -0.22)));
+
+  // Paupières : celle du haut descend (clignement, froncement), celle du bas remonte en arc (joie).
+  float phi = atan(l.y, l.z);
+  float cote = l.x * s;                                       // négatif vers le nez
+  float rire = 0.26 - 0.9 * l.x * l.x;                         // la ligne en arc des yeux fermés de joie
+  float ph = 1.05 - 0.30 * l.x * l.x + uPaupiere.z * (1.4 * clamp(cote, -0.6, 0.3) - 0.30);
+  ph = mix(ph, rire, smoothstep(0.45, 1.0, uPaupiere.y));
+  ph = mix(ph, -0.42, uPaupiere.x);
+  float pb = max(mix(-1.30, -0.40, uPaupiere.x), mix(-1.30, 0.26, uPaupiere.y) - 0.9 * l.x * l.x);
+  float dessus = smoothstep(ph - 0.015, ph + 0.015, phi), dessous = smoothstep(pb + 0.015, pb - 0.015, phi);
+  float couvert = max(dessus, dessous);
+  c *= 1.0 - 0.32 * smoothstep(ph - 0.40, ph, phi);            // l'ombre de la paupière sur l'oeil
+  vec3 peau = mix(lin(uDos), lin(uDosFonce), 0.30);
+  float trait = max(smoothstep(ph + 0.11, ph, phi) * dessus, smoothstep(pb - 0.07, pb, phi) * dessous * 0.6);
+  c = mix(c, mix(peau, lin(uDosFonce) * 0.38, trait), couvert);
+  oeil = 1.0 - couvert;
   return c;
 }
 #endif
@@ -260,7 +302,8 @@ void main() {
   #endif
   float oeil = 0.0, lueur = 0.0;
   #ifdef NAO
-    albedo *= robeNao(vObj, normalize(vNob), oeil, lueur);
+    if (vPartie > 0.5) albedo *= oeilNao(vObj, oeil);
+    else albedo *= visageNao(robeNao(vObj, normalize(vNob), oeil, lueur), vForme);
   #endif
   #ifdef GRAIN
     // Grain des matières : de larges touches de pinceau, un grain fin, quelques pores sombres.
@@ -318,7 +361,11 @@ function surface(o = {}) {
       uOpacite: { value: o.opacite ?? 1 },
       uTranslu: { value: o.translu ?? 0 },
       uGrainF: { value: o.grain ?? 0 },
-      uOeil: { value: new THREE.Vector4(0.205, 0.150, 0.575, 0.068) }, // demi-écart, hauteur, avancée, rayon
+      uYeuxPos: { value: new THREE.Vector4(YEUX.ecart, YEUX.hauteur, YEUX.avancee, YEUX.rayon) },
+      uYeuxAxe: { value: YEUX.dehors },
+      uYeux: { value: o.sansYeux ? 0 : 1 },
+      uRegard: { value: new THREE.Vector3(0, 0, 0) },
+      uPaupiere: { value: new THREE.Vector3(0, 0, 0) },
       // Robe d'origine ; le Garage peut la changer (voir habiller).
       uDos: { value: new THREE.Vector3(0.36, 0.42, 0.78) }, uDosFonce: { value: new THREE.Vector3(0.25, 0.30, 0.66) }, uVentre: { value: new THREE.Vector3(0.84, 0.86, 0.97) },
       uFlamme: { value: new THREE.Vector3(0.66, 0.86, 1.0) }, uIris: { value: new THREE.Vector3(0.10, 0.62, 0.92) }, uIrisFonce: { value: new THREE.Vector3(0.03, 0.22, 0.55) },
@@ -1030,6 +1077,14 @@ export class Rendu {
     u.uRobeFx.value.set(robe.lueur, robe.motif, robe.brillance);
   }
 
+  /** Le visage de Nao : où il regarde (à sa gauche, vers le haut), s'il fixe ce point des deux yeux (attention, 0 à 1),
+      et ses paupières (clin : 0 ouvert, 1 fermé ; joie : les yeux qui rient ; fronce : le regard décidé). */
+  visage(regardX, regardY, attention, clin, joie, fronce) {
+    if (!this.matNao) return;
+    this.matNao.uniforms.uRegard.value.set(regardX, regardY, attention);
+    this.matNao.uniforms.uPaupiere.value.set(clin, joie, fronce);
+  }
+
   // ------------------------------------------------------------------ modèles
   async charger() {
     // Nao : sa forme vient d'un fichier JSON (nez vers +Z, dos vers +Y) ; sa robe est peinte par le shader.
@@ -1037,9 +1092,14 @@ export class Rendu {
     if (!rep.ok) throw new Error('modèle introuvable : nao');
     const m = await rep.json();
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(m.normales, 3));
-    g.setIndex(m.indices);
+    // Le modèle de départ est un dauphin réaliste : on le remodèle en personnage et on lui pose ses yeux (voir js/nao.js).
+    const f = sculpter(m);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(f.positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(f.normales, 3));
+    g.setAttribute('repos', new THREE.Float32BufferAttribute(f.repos, 3));
+    g.setAttribute('normaleRepos', new THREE.Float32BufferAttribute(f.normalesRepos, 3));
+    g.setAttribute('partie', new THREE.Float32BufferAttribute(f.partie, 1));
+    g.setIndex(f.indices);
     g.computeBoundingSphere();
     const nao = { geometrie: g };
 
@@ -1050,7 +1110,7 @@ export class Rendu {
     this.nao.frustumCulled = false;
     this.scene.add(this.nao);
 
-    this.matFantome = surface({ nao: true, lisse: 1, ondule: true, caust: 0, rim: 1.2, double: true, opacite: 0.32, teinte: peinte(0.5, 0.95, 1), emission: brute(0.02, 0.16, 0.2) });
+    this.matFantome = surface({ nao: true, lisse: 1, ondule: true, caust: 0, rim: 1.2, double: true, sansYeux: true, opacite: 0.32, teinte: peinte(0.5, 0.95, 1), emission: brute(0.02, 0.16, 0.2) });
     this.fantome = new THREE.Mesh(nao.geometrie, this.matFantome);
     this.fantome.matrixAutoUpdate = false;
     this.fantome.frustumCulled = false;

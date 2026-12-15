@@ -233,8 +233,9 @@ class Partie {
     this.fantomeRecord = null;
     try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
     this.avant = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    this.cam = { face: 0, ox: 0, oy: 0, tour: 146, recul: 3.3, haut: 0.38, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
+    this.cam = { face: 0, ox: 0, oy: 0, tour: 152, recul: 3.0, haut: 0.5, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
     this.visuel = { roulis: 0, phase: 0, amplitude: 0, inclinaison: 0 };
+    this.mine = { rx: 0, ry: 0, attention: 0, clin: 0, prochainClin: 2, double: false, joie: 0, fronce: 0, penche: 0 };
     this.message = { jusqua: 0 }; this.qualite = { jusqua: 0 }; this.passage = { jusqua: 0 };
     this.acc = 0; this.dernier = 0; this.horloge = 0;
     this.mesure = { somme: 0, n: 0, attente: 3 };
@@ -920,6 +921,41 @@ class Partie {
   }
 
   // ------------------------------------------------------------------ image
+  /** Le visage de Nao : il suit la caméra des yeux quand elle est devant lui, cligne, plisse les yeux de joie
+      à l'arrivée et prend un regard décidé au départ. */
+  jouerVisage(dt) {
+    const r = this.rendu, mi = this.mine, m = this.moteur, e = r.nao.matrix.elements, c = r.camera.position;
+    // La caméra, vue depuis la tête de Nao (x à sa gauche, y vers son dos, z devant son nez).
+    const dx = c.x - e[12], dy = c.y - e[13], dz = c.z - e[14];
+    const lx = dx * e[0] + dy * e[1] + dz * e[2], ly = dx * e[4] + dy * e[5] + dz * e[6] - 0.19, lz = dx * e[8] + dy * e[9] + dz * e[10] - 0.6;
+    const devant = clamp01((lz - 0.2) / 0.8);
+    let rx = 0, ry = 0;
+    if (devant > 0) { rx = clamp(lx / Math.max(0.3, lz), -0.62, 0.62); ry = clamp(ly / Math.max(0.3, lz), -0.30, 0.34); }
+    else { rx = 0.10 * Math.sin(this.horloge * 0.9); ry = 0.05 * Math.sin(this.horloge * 0.63 + 1); } // en course : il regarde où il va
+    const k = 1 - Math.exp(-9 * dt);
+    mi.rx += (rx - mi.rx) * k; mi.ry += (ry - mi.ry) * k; mi.attention += (devant - mi.attention) * k;
+
+    // Clignement : toutes les 2 à 5 secondes, parfois deux de suite.
+    mi.prochainClin -= dt;
+    if (mi.prochainClin <= -0.17) {
+      mi.double = !mi.double && Math.random() < 0.22;
+      mi.prochainClin = mi.double ? 0.09 : 2.2 + Math.random() * 3.2;
+    }
+    const t = -mi.prochainClin; // 0 → 0,17 s pendant le clignement
+    mi.clin = t <= 0 ? 0 : t < 0.06 ? t / 0.06 : Math.max(0, 1 - (t - 0.06) / 0.11);
+
+    // Joie à l'arrivée (yeux qui rient pendant la fête, sourire ensuite s'il y a de quoi) ; regard décidé au départ et dans l'élan.
+    let joie = this.demo ? 0.10 : 0, fronce = 0;
+    if (this.etat === 'arrivee' && this.fete && !this.demo) {
+      const depuis = this.horloge - this.fete.debut;
+      joie = depuis < 0 ? 0 : this.fete.vrille ? (depuis < 1.7 ? 1 : 0.42) : 0.25;
+    } else if (!this.demo && this.etat === 'decompte') fronce = 0.65 * clamp01(1.25 - this.decompte / DECOMPTE * 1.25);
+    else if (!this.demo && this.etat === 'course') fronce = m.boost ? 0.7 : 0.35;
+    mi.joie += (joie - mi.joie) * (1 - Math.exp(-7 * dt));
+    mi.fronce += (fronce - mi.fronce) * (1 - Math.exp(-5 * dt));
+    r.visage(mi.rx, mi.ry, mi.attention, mi.clin, mi.joie, mi.fronce);
+  }
+
   image(dt, alpha) {
     const m = this.moteur, a = this.avant, r = this.rendu, T = m.T;
     const x = a.x + (m.pos.x - a.x) * alpha, y = a.y + (m.pos.y - a.y) * alpha, z = a.z + (m.pos.z - a.z) * alpha;
@@ -954,7 +990,11 @@ class Partie {
       }
     }
     if (r.nao) {
-      poser(r.nao, x, y, z, yaw, pitch, v.roulis + tourFete);
+      // Dans les menus, il penche un peu la tête d'un côté puis de l'autre, comme quelqu'un qui écoute.
+      const mi = this.mine;
+      mi.penche += ((this.demo ? 7 * Math.sin(this.horloge * 0.55) : 0) - mi.penche) * (1 - Math.exp(-4 * dt));
+      poser(r.nao, x, y, z, yaw, pitch, v.roulis + tourFete + mi.penche);
+      this.jouerVisage(dt);
       r.matNao.uniforms.uBendAmp.value = v.amplitude;
       r.matNao.uniforms.uBendPhase.value = v.phase;
     }
@@ -1099,12 +1139,12 @@ class Partie {
     const auGarage = this.ecran === 'garage', rayonSillage = auGarage && this.rayon === 'sillage';
     if (this.demo) {
       const vite = 1 - Math.exp(-2.6 * dt);
-      c.tour += ((rayonSillage ? 24 : 146) - c.tour) * vite;
-      c.recul += ((rayonSillage ? 4.4 : auGarage ? 2.7 : 3.3) - c.recul) * vite;
-      c.haut += ((rayonSillage ? 1.0 : 0.38) - c.haut) * vite;
-    } else { c.tour = 146; c.recul = 3.3; c.haut = 0.38; }
+      c.tour += ((rayonSillage ? 24 : 152) - c.tour) * vite;
+      c.recul += ((rayonSillage ? 4.4 : auGarage ? 2.6 : 3.0) - c.recul) * vite;
+      c.haut += ((rayonSillage ? 1.0 : 0.5) - c.haut) * vite;
+    } else { c.tour = 152; c.recul = 3.0; c.haut = 0.5; }
     if (face > 0) {
-      const an = (c.yaw - face * (this.demo ? c.tour + (auGarage ? 9 : 16) * Math.sin(this.horloge * 0.21) : 146)) * DEG, dist = lerp(c.dist, this.demo ? c.recul : 3.0, face);
+      const an = (c.yaw - face * (this.demo ? c.tour + (auGarage ? 9 : 13) * Math.sin(this.horloge * 0.21) : 152)) * DEG, dist = lerp(c.dist, this.demo ? c.recul : 2.8, face);
       let ox = fx + Math.sin(an) * dist, oy = fy + lerp(HAUTEUR, c.haut, face), oz = fz - Math.cos(an) * dist;
       if (fy < -0.35) oy = Math.min(oy, -0.2);
       // Même garde-fou que la caméra de poursuite : on ne traverse pas le décor.
