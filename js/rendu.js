@@ -27,6 +27,7 @@ const U = {
   uBrume: { value: new THREE.Vector2(0.023, 0.0035) },
   uSoleilDir: { value: SOLEIL },
   uSoleilCouleur: { value: peinte(1, 0.88, 0.66).multiplyScalar(1.05) },
+  uGrain: { value: null }, // petite image de bruit qui se répète : le grain des matières
 };
 
 const COMMUN = /* glsl */`
@@ -112,9 +113,11 @@ attribute vec4 couleur;
 #endif
 uniform float uBendAmp; uniform float uBendPhase; uniform float uSway;
 varying vec3 vPos; varying vec4 vCol; varying vec2 vUv; varying vec3 vNor; varying vec3 vTeinte;
+varying vec3 vObj; varying vec3 vNob;
 ${COMMUN}
 void main() {
   vec3 p = position;
+  vObj = position; vNob = normal;
   #ifdef ONDULE
     // Ondulation du corps : nulle au nez, maximale à la queue.
     float w = clamp((0.45 - p.z) / 1.5, 0.0, 1.0);
@@ -149,8 +152,74 @@ void main() {
 const SURFACE_FS = /* glsl */`
 uniform sampler2D map; uniform vec3 uTeinte; uniform vec3 uEmission;
 uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite; uniform float uTranslu;
+uniform sampler2D uGrain; uniform float uGrainF; uniform vec4 uOeil;
 varying vec3 vPos; varying vec4 vCol; varying vec2 vUv; varying vec3 vNor; varying vec3 vTeinte;
+varying vec3 vObj; varying vec3 vNob;
 ${COMMUN}
+#ifdef NAO
+vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
+
+// La robe de Nao, peinte dans le repère du modèle (nez en +Z, dos en +Y) d'après la planche 4 vues :
+// dos pervenche, ventre lavande clair, flamme bleu ciel sur le flanc, grand oeil bleu.
+// Renvoie la couleur ; « brillance » ressort à 1 sur l'oeil, pour le reflet.
+vec3 robeNao(vec3 p, vec3 n, out float oeil) {
+  float d = (p.z - 0.25) / (p.z > 0.25 ? 0.72 : 1.35);
+  float r = 0.28 * sqrt(sat(1.0 - d * d)) + 0.02;         // demi-épaisseur du corps à cet endroit
+  float t = (p.y - 0.085) / r;                             // -1 sous le ventre, +1 sur le dos
+  // Hors du volume du corps, on est sur une nageoire : pectorale (sur le côté), dorsale (au-dessus), caudale (derrière).
+  float cote = abs(p.x) - r * sqrt(sat(1.2 - t * t));
+  float corps = smoothstep(-1.10, -0.94, p.z) * (1.0 - smoothstep(0.015, 0.07, cote)) * (1.0 - smoothstep(1.15, 1.5, t));
+
+  vec3 dos = lin(vec3(0.36, 0.42, 0.78));
+  vec3 c = mix(dos, lin(vec3(0.25, 0.30, 0.66)), smoothstep(0.35, 1.0, n.y) * 0.55 * corps);
+  // Les nageoires foncent vers la pointe.
+  c = mix(c, lin(vec3(0.24, 0.28, 0.62)), (1.0 - corps) * 0.55);
+
+  // Ventre : la frontière ondule doucement et remonte sous la gorge.
+  float ligne = -0.30 + 0.07 * sin(p.z * 3.4 + 0.5) + 0.22 * smoothstep(0.35, 0.85, p.z);
+  float ventre = smoothstep(ligne + 0.13, ligne - 0.10, t + n.y * 0.22) * corps * smoothstep(0.55, 0.15, n.y);
+  c = mix(c, lin(vec3(0.84, 0.86, 0.97)), ventre);
+
+  // Flamme claire sur le flanc, effilée aux deux bouts.
+  float u = (p.z + 0.78) / 1.0;
+  float env = sat(u) * sat(1.0 - u);
+  float larg = 0.34 * pow(env * 4.0, 0.8) * (0.55 + 0.45 * u);
+  float milieu = 0.20 - 0.30 * u + 0.10 * sin(u * 5.2 + 0.4);
+  float flamme = smoothstep(larg, larg * 0.45, abs(t - milieu)) * step(0.0, env) * corps * smoothstep(0.25, 0.55, abs(n.x));
+  // Un creux sombre dans la flamme, comme sur la planche.
+  float creux = smoothstep(0.10, 0.03, abs(t - milieu - 0.02 - 0.08 * sin(u * 7.0))) * smoothstep(0.30, 0.5, u) * smoothstep(0.85, 0.6, u);
+  c = mix(c, lin(vec3(0.66, 0.86, 1.0)), flamme * (1.0 - ventre) * 0.92);
+  c = mix(c, dos, creux * flamme * (1.0 - ventre) * 0.75);
+
+  // L'oeil : blanc, iris bleu lagon, pupille marine, cerné de sombre.
+  oeil = 0.0;
+  vec3 centre = vec3(sign(p.x) * uOeil.x, uOeil.y, uOeil.z);
+  vec3 axe = normalize(vec3(sign(p.x) * 0.80, 0.12, 0.50));
+  vec3 q = p - centre;
+  float prof = dot(q, axe);
+  vec3 plan = q - axe * prof;
+  vec3 hautO = normalize(vec3(0.0, 1.0, 0.0) - axe * axe.y);
+  vec2 e = vec2(dot(plan, normalize(cross(hautO, axe))) * sign(p.x), dot(plan, hautO)) / uOeil.w;
+  float re = length(e * vec2(1.0, 0.88));
+  if (abs(prof) < 0.12 && re < 1.5) {
+    float bord = smoothstep(1.22, 1.02, re);
+    vec3 o = lin(vec3(0.97, 0.98, 1.0)) * (0.82 + 0.18 * smoothstep(-0.9, 0.6, e.y));
+    vec2 ir = e - vec2(0.12, -0.02);
+    float ri = length(ir);
+    vec3 iris = mix(lin(vec3(0.10, 0.62, 0.92)), lin(vec3(0.03, 0.22, 0.55)), smoothstep(0.15, 0.72, ri + ir.y * 0.25));
+    o = mix(o, iris, smoothstep(0.74, 0.68, ri));
+    o = mix(o, lin(vec3(0.02, 0.04, 0.12)), smoothstep(0.40, 0.34, ri));
+    // Cerne sombre autour de l'oeil, plus épais en haut (la paupière).
+    float cerne = smoothstep(0.86, 0.98, re) * (0.6 + 0.4 * smoothstep(-0.2, 0.8, e.y));
+    o = mix(o, lin(vec3(0.10, 0.12, 0.34)), cerne);
+    // Deux reflets blancs peints, qui donnent le regard.
+    o += vec3(1.0) * (smoothstep(0.17, 0.10, length(ir - vec2(-0.20, 0.24))) + 0.7 * smoothstep(0.09, 0.05, length(ir - vec2(0.22, -0.22))));
+    c = mix(c, o, bord);
+    oeil = bord;
+  }
+  return c;
+}
+#endif
 void main() {
   vec3 V = normalize(cameraPosition - vPos);
   vec3 nPlat = normalize(cross(dFdx(vPos), dFdy(vPos)));
@@ -168,12 +237,32 @@ void main() {
   #ifdef TEXTURE
     albedo *= texture2D(map, vUv).rgb;
   #endif
+  float oeil = 0.0;
+  #ifdef NAO
+    albedo *= robeNao(vObj, normalize(vNob), oeil);
+  #endif
+  #ifdef GRAIN
+    // Grain des matières : de larges touches de pinceau, un grain fin, quelques pores sombres.
+    vec2 gq = vPos.xz + vPos.y * vec2(0.37, 0.29);
+    vec3 g1 = texture2D(uGrain, gq * 0.13).rgb;
+    vec3 g2 = texture2D(uGrain, gq * 0.95).rgb;
+    float touche = smoothstep(0.36, 0.64, g1.r) - 0.5;
+    albedo *= 1.0 + uGrainF * (touche * 0.34 + (g2.g - 0.5) * 0.34);
+    albedo = mix(albedo, albedo * vec3(1.14, 1.0, 0.80), touche * uGrainF * 0.5);
+    albedo *= 1.0 - uGrainF * 0.45 * smoothstep(0.50, 0.80, g2.b);
+  #endif
   #ifdef FOND
     // Rides du sable : de fines vagues sombres, seulement là où le fond est sableux.
     float rides = sin(vPos.x * 5.2 + sin(vPos.z * 1.3) * 1.9 + vPos.z * 1.2) * 0.5 + 0.5;
     albedo *= 1.0 - vCol.a * 0.13 * smoothstep(0.25, 0.95, rides);
   #endif
   vec3 c = eclairer(albedo, n, vPos, V, uCaust, uRim) + uEmission;
+  #ifdef NAO
+    // Peau mouillée : un reflet net du côté de la lumière, plus vif sur l'oeil.
+    vec3 Lb = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8));
+    float ref = pow(sat(dot(n, normalize(Lb + V))), mix(46.0, 120.0, oeil));
+    c += uSoleilCouleur * ref * mix(0.30, 0.9, oeil) * uOpacite;
+  #endif
   #ifdef SOUPLE
     // Les lames laissent passer la lumière : elles s'allument à contre-jour.
     vec3 Lt = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8));
@@ -192,6 +281,8 @@ function surface(o = {}) {
   if (o.ondule) defines.ONDULE = 1;
   if (o.souple) defines.SOUPLE = 1;
   if (o.fond) defines.FOND = 1;
+  if (o.nao) defines.NAO = 1;
+  if (o.grain) defines.GRAIN = 1;
   return new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -204,6 +295,8 @@ function surface(o = {}) {
       uLisse: { value: o.lisse ?? 0 },
       uOpacite: { value: o.opacite ?? 1 },
       uTranslu: { value: o.translu ?? 0 },
+      uGrainF: { value: o.grain ?? 0 },
+      uOeil: { value: new THREE.Vector4(0.205, 0.150, 0.575, 0.068) }, // demi-écart, hauteur, avancée, rayon
       uBendAmp: { value: 0 }, uBendPhase: { value: 0 },
       uSway: { value: o.souple || 0 },
     },
@@ -250,6 +343,37 @@ function toile(w, h, dessin) {
   return t;
 }
 
+/** Image de bruit 128 × 128 qui se répète sans couture. Rouge : grandes taches ; vert : grain fin ; bleu : pores épars. */
+function imageGrain() {
+  const N = 128;
+  let s = 91;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const grille = (p) => { const g = new Float32Array(p * p); for (let i = 0; i < g.length; i++) g[i] = rnd(); return { g, p }; };
+  const lire = ({ g, p }, x, y) => {
+    const fx = x * p / N, fy = y * p / N, ix = Math.floor(fx), iy = Math.floor(fy);
+    let tx = fx - ix, ty = fy - iy;
+    tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+    const a = g[(iy % p) * p + ix % p], b = g[(iy % p) * p + (ix + 1) % p], c = g[((iy + 1) % p) * p + ix % p], d = g[((iy + 1) % p) * p + (ix + 1) % p];
+    return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+  };
+  const g4 = grille(4), g8 = grille(8), g16 = grille(16), g32 = grille(32), g64 = grille(64), pores = grille(64);
+  const tex = toile(N, N, (ctx) => {
+    const img = ctx.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const large = lire(g4, x, y) * 0.5 + lire(g8, x, y) * 0.3 + lire(g16, x, y) * 0.2;
+      const fin = lire(g16, x, y) * 0.3 + lire(g32, x, y) * 0.4 + lire(g64, x, y) * 0.3;
+      const i = (y * N + x) * 4;
+      img.data[i] = clamp01((large - 0.5) * 2.2 + 0.5) * 255;
+      img.data[i + 1] = clamp01((fin - 0.5) * 2.4 + 0.5) * 255;
+      img.data[i + 2] = Math.pow(lire(pores, x, y), 5) * 255;
+      img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 function geometrie(tab) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(tab.positions, 3));
@@ -287,7 +411,10 @@ export class Rendu {
     this.temps = 0;
     this.particules = null;
     this._sousEau = true;
+    this.renderer.info.autoReset = false; // le halo ajoute des passes : on compte l'image entière
+    U.uGrain.value = imageGrain();
     this.construireMonde();
+    this.construireHalo();
     this.redimensionner();
   }
 
@@ -331,12 +458,12 @@ export class Rendu {
     // Décor fabriqué par le code
     const decor = construireDecor(this.piste);
     this.triangles = decor.triangles;
-    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true });
+    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55 });
     const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
     const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true });
-    const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1 });
-    const matLames = surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true });
-    const matArche = surface({ couleur: true, caust: 0.5, rim: 0.3, lisse: 1, double: true });
+    const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1, grain: 1 });
+    const matLames = surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true, grain: 0.45 });
+    const matArche = surface({ couleur: true, caust: 0.5, rim: 0.3, lisse: 1, double: true, grain: 1 });
     decor.dalles.forEach((d) => scene.add(new THREE.Mesh(geometrie(d), matFond)));
     scene.add(new THREE.Mesh(geometrie(decor.arches), matArche));
     // Le décor est rangé par portions de circuit : on n'affiche que celles qui sont à portée de vue.
@@ -719,6 +846,93 @@ export class Rendu {
     this.particules = { n, pos, info, g, pts, vx: new Float32Array(n), vy: new Float32Array(n), vz: new Float32Array(n), vie: new Float32Array(n), duree: new Float32Array(n), taille: new Float32Array(n), type: new Uint8Array(n), suivant: 0 };
   }
 
+  /** Halo lumineux : les zones les plus claires de l'image débordent doucement sur leurs voisines.
+      L'image finie est recopiée, réduite, floutée, puis ajoutée par-dessus. Désactivable (réglage, ou téléphone qui peine). */
+  construireHalo() {
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const VS = /* glsl */`varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const passe = (fragmentShader, uniforms, plus = {}) => new THREE.ShaderMaterial({ uniforms, vertexShader: VS, fragmentShader, depthTest: false, depthWrite: false, ...plus });
+    const mesh = new THREE.Mesh(tri, null);
+    mesh.frustumCulled = false;
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    this.halo = {
+      voulu: true, coupe: false, panne: false, verifie: false, force: 0.34,
+      scene, mesh, cam: new THREE.Camera(), copie: null, a: null, b: null, c: null,
+      // Ne garde que les zones claires, en réduisant l'image au quart.
+      extraire: passe(/* glsl */`
+        uniform sampler2D tSrc; uniform vec2 uPas; uniform float uSeuil; varying vec2 vUv;
+        void main() {
+          vec3 c = (texture2D(tSrc, vUv + uPas * vec2(-1.0, -1.0)).rgb + texture2D(tSrc, vUv + uPas * vec2(1.0, -1.0)).rgb
+                  + texture2D(tSrc, vUv + uPas * vec2(-1.0, 1.0)).rgb + texture2D(tSrc, vUv + uPas * vec2(1.0, 1.0)).rgb) * 0.25;
+          float l = max(c.r, max(c.g, c.b));
+          gl_FragColor = vec4(c * smoothstep(uSeuil, 1.0, l), 1.0);
+        }`, { tSrc: { value: null }, uPas: { value: new THREE.Vector2() }, uSeuil: { value: 0.8 } }),
+      // Flou dans une direction : neuf points lus en cinq fois.
+      flou: passe(/* glsl */`
+        uniform sampler2D tSrc; uniform vec2 uPas; varying vec2 vUv;
+        void main() {
+          vec3 c = texture2D(tSrc, vUv).rgb * 0.2270;
+          c += (texture2D(tSrc, vUv + uPas * 1.3846).rgb + texture2D(tSrc, vUv - uPas * 1.3846).rgb) * 0.3162;
+          c += (texture2D(tSrc, vUv + uPas * 3.2308).rgb + texture2D(tSrc, vUv - uPas * 3.2308).rgb) * 0.0703;
+          gl_FragColor = vec4(c, 1.0);
+        }`, { tSrc: { value: null }, uPas: { value: new THREE.Vector2() } }),
+      poser: passe(/* glsl */`
+        uniform sampler2D tSrc; uniform float uForce; varying vec2 vUv;
+        void main() { gl_FragColor = vec4(texture2D(tSrc, vUv).rgb * uForce, 1.0); }`,
+        { tSrc: { value: null }, uForce: { value: 0.42 } }, { blending: THREE.AdditiveBlending, transparent: true }),
+    };
+  }
+
+  get haloActif() { const h = this.halo; return h.voulu && !h.coupe && !h.panne; }
+
+  taillerHalo() {
+    const h = this.halo;
+    if (!h) return;
+    for (const t of [h.copie, h.a, h.b, h.c]) if (t) t.dispose();
+    const d = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const cible = (w, ht) => new THREE.WebGLRenderTarget(Math.max(2, Math.round(w)), Math.max(2, Math.round(ht)), { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    h.copie = new THREE.FramebufferTexture(d.x, d.y);
+    h.copie.minFilter = h.copie.magFilter = THREE.LinearFilter;
+    h.a = cible(d.x / 4, d.y / 4);
+    h.b = cible(d.x / 8, d.y / 8);
+    h.c = cible(d.x / 8, d.y / 8);
+    h.taille = d;
+  }
+
+  poserHalo() {
+    const h = this.halo, r = this.renderer;
+    if (!h.copie) this.taillerHalo();
+    const auto = r.autoClear;
+    r.autoClear = false;
+    r.copyFramebufferToTexture(h.copie);
+    const faire = (mat, src, cible, px, py) => {
+      mat.uniforms.tSrc.value = src;
+      if (mat.uniforms.uPas) mat.uniforms.uPas.value.set(px, py);
+      h.mesh.material = mat;
+      r.setRenderTarget(cible);
+      r.render(h.scene, h.cam);
+    };
+    // Hors de l'eau le ciel du couchant est déjà très clair : le halo se fait presque oublier.
+    const sous = this.camera.position.y < 0;
+    h.extraire.uniforms.uSeuil.value = sous ? 0.8 : 0.93;
+    h.poser.uniforms.uForce.value = h.force * (sous ? 1 : 0.55);
+    const w = h.b.width, ht = h.b.height;
+    faire(h.extraire, h.copie, h.a, 1 / h.taille.x, 1 / h.taille.y);
+    faire(h.flou, h.a.texture, h.b, 1 / w, 0);
+    faire(h.flou, h.b.texture, h.c, 0, 1 / ht);
+    faire(h.flou, h.c.texture, h.b, 2 / w, 0);
+    faire(h.flou, h.b.texture, h.c, 0, 2 / ht);
+    faire(h.poser, h.c.texture, null, 0, 0);
+    r.autoClear = auto;
+    // Une seule vérification : si ce téléphone refuse la recopie de l'image, on se passe du halo.
+    if (!h.verifie) {
+      h.verifie = true;
+      if (r.getContext().getError() !== 0) h.panne = true;
+    }
+  }
+
   /** type 0 : bulle qui monte ; type 1 : goutte qui retombe. */
   emettre(x, y, z, vx, vy, vz, taille, duree, type = 0) {
     const P = this.particules, i = P.suivant;
@@ -757,33 +971,24 @@ export class Rendu {
 
   // ------------------------------------------------------------------ modèles
   async charger() {
-    // Nao : un fichier JSON (géométrie) et un fichier JPEG (texture), nez vers +Z et dos vers +Y.
-    const textures = new THREE.TextureLoader();
-    const lire = async (nom) => {
-      const rep = await fetch('./modeles/' + nom + '.json');
-      if (!rep.ok) throw new Error('modèle introuvable : ' + nom);
-      const m = await rep.json();
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
-      g.setAttribute('normal', new THREE.Float32BufferAttribute(m.normales, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
-      g.setIndex(m.indices);
-      g.computeBoundingSphere();
-      const texture = await textures.loadAsync('./modeles/' + nom + '.jpg');
-      texture.flipY = false;
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = 4;
-      return { geometrie: g, texture };
-    };
-    const nao = await lire('nao');
+    // Nao : sa forme vient d'un fichier JSON (nez vers +Z, dos vers +Y) ; sa robe est peinte par le shader.
+    const rep = await fetch('./modeles/nao.json');
+    if (!rep.ok) throw new Error('modèle introuvable : nao');
+    const m = await rep.json();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(m.normales, 3));
+    g.setIndex(m.indices);
+    g.computeBoundingSphere();
+    const nao = { geometrie: g };
 
-    this.matNao = surface({ texture: nao.texture, lisse: 1, ondule: true, caust: 0.3, rim: 0.5, double: true });
+    this.matNao = surface({ nao: true, lisse: 1, ondule: true, caust: 0.3, rim: 0.5, double: true });
     this.nao = new THREE.Mesh(nao.geometrie, this.matNao);
     this.nao.matrixAutoUpdate = false;
     this.nao.frustumCulled = false;
     this.scene.add(this.nao);
 
-    this.matFantome = surface({ texture: nao.texture, lisse: 1, ondule: true, caust: 0, rim: 1.2, double: true, opacite: 0.32, teinte: peinte(0.5, 0.95, 1), emission: brute(0.02, 0.16, 0.2) });
+    this.matFantome = surface({ nao: true, lisse: 1, ondule: true, caust: 0, rim: 1.2, double: true, opacite: 0.32, teinte: peinte(0.5, 0.95, 1), emission: brute(0.02, 0.16, 0.2) });
     this.fantome = new THREE.Mesh(nao.geometrie, this.matFantome);
     this.fantome.matrixAutoUpdate = false;
     this.fantome.frustumCulled = false;
@@ -802,6 +1007,7 @@ export class Rendu {
     this.aspect = w / Math.max(1, h);
     this.camera.aspect = this.aspect;
     this.hauteurPx = h * this.pixelRatio;
+    if (this.halo && this.halo.copie) this.taillerHalo();
   }
 
   /** Angle de champ : en portrait on élargit pour garder la même largeur de vue. */
@@ -818,8 +1024,9 @@ export class Rendu {
     this.particules.pts.material.uniforms.uEchelle.value = echelle;
   }
 
-  /** Baisse la finesse de l'image si le téléphone peine. */
+  /** Si le téléphone peine : on retire d'abord le halo, puis on baisse la finesse de l'image. */
   allegerImage() {
+    if (this.haloActif) { this.halo.coupe = true; return true; }
     if (this.pixelRatio <= 1) return false;
     this.pixelRatio = Math.max(1, this.pixelRatio - 0.25);
     this.redimensionner();
@@ -861,7 +1068,9 @@ export class Rendu {
       }
     }
     this.majParticules(dt);
+    this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
+    if (this.haloActif) this.poserHalo();
   }
 
   placerOmbre(x, y, z) {

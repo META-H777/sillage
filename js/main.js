@@ -12,6 +12,7 @@ const CLE_RECORD = 'sillage.meilleur.recif';
 const CLE_FANTOME = 'sillage.fantome.recif';
 const CLE_APPRIS = 'sillage.appris';
 const CLE_SON = 'sillage.son';
+const CLE_HALO = 'sillage.halo';
 const CLE_CARNET = 'sillage.carnet';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
@@ -28,6 +29,7 @@ const el = {
   arriveeDetail: $('arrivee-detail'), rejouer: $('rejouer'), son: $('son'), recommencer: $('recommencer'), chargement: $('chargement'), aide: $('aide'),
   objectif: $('objectif'), etiquette: $('etiquette'), lecon: $('lecon'), leconEtape: $('lecon-etape'), leconTexte: $('lecon-texte'), leconPas: $('lecon-pas'),
   passer: $('passer'), palmares: $('palmares'), revoir: $('revoir'), podium: $('podium'), arriveeSuite: $('arrivee-suite'),
+  halo: $('halo'),
   carnet: $('carnet'), carnetTexte: $('carnet-texte'), ouvrirCarnet: $('ouvrir-carnet'), ouvrirCarnet2: $('ouvrir-carnet-2'),
   carnetCopier: $('carnet-copier'), carnetNouveau: $('carnet-nouveau'), carnetFermer: $('carnet-fermer'),
 };
@@ -265,6 +267,16 @@ class Partie {
     });
     el.passer.addEventListener('click', () => { if (this.ecole) this.finirEcole('passé'); });
     el.son.addEventListener('click', () => this.basculerSon());
+    this.rendu.halo.voulu = memoire(CLE_HALO) !== '0';
+    this.afficherHalo();
+    // « if » : une page d'accueil restée en mémoire du navigateur peut ne pas encore avoir ce bouton.
+    if (el.halo) el.halo.addEventListener('click', () => {
+      const h = this.rendu.halo;
+      h.voulu = !h.voulu;
+      h.coupe = false; // le joueur le redemande : on lui redonne sa chance
+      memoire(CLE_HALO, h.voulu ? '1' : '0');
+      this.afficherHalo();
+    });
     el.ouvrirCarnet.addEventListener('click', () => this.montrerCarnet());
     el.ouvrirCarnet2.addEventListener('click', () => this.montrerCarnet());
     el.carnetFermer.addEventListener('click', () => { el.carnet.hidden = true; });
@@ -315,6 +327,13 @@ class Partie {
   afficherSon() {
     el.son.setAttribute('aria-pressed', this.sons.voulu ? 'true' : 'false');
     el.son.textContent = this.sons.voulu ? 'Son : oui' : 'Son : non';
+  }
+
+  afficherHalo() {
+    const oui = this.rendu.halo.voulu;
+    if (!el.halo) return;
+    el.halo.setAttribute('aria-pressed', oui ? 'true' : 'false');
+    el.halo.textContent = oui ? 'Halo lumineux : oui' : 'Halo lumineux : non';
   }
 
   afficherPalmares() {
