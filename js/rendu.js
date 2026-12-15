@@ -334,22 +334,19 @@ export class Rendu {
     const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true });
     const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
     const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true });
-    const matRoche = surface({ couleur: true, caust: 0.5, rim: 0.2 });
+    const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1 });
+    const matLames = surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true });
+    const matArche = surface({ couleur: true, caust: 0.5, rim: 0.3, lisse: 1, double: true });
     decor.dalles.forEach((d) => scene.add(new THREE.Mesh(geometrie(d), matFond)));
-    // Coin de beauté : formes lisses (roches moussues, coraux) et grandes lames de varech.
-    this.beaute = new THREE.Group();
-    this.beaute.add(
-      new THREE.Mesh(geometrie(decor.beaute.solide), surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1 })),
-      new THREE.Mesh(geometrie(decor.beaute.lames), surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true })),
-    );
-    scene.add(this.beaute);
-    scene.add(new THREE.Mesh(geometrie(decor.arches), matRoche));
+    scene.add(new THREE.Mesh(geometrie(decor.arches), matArche));
+    // Le décor est rangé par portions de circuit : on n'affiche que celles qui sont à portée de vue.
     this.secteurs = decor.secteurs.map((s) => {
       const groupe = new THREE.Group();
-      const solide = new THREE.Mesh(geometrie(s.solide), matSolide);
-      groupe.add(solide, new THREE.Mesh(geometrie(s.souple), matSouple));
+      const ajouter = (tab, mat) => { if (tab.positions.length) groupe.add(new THREE.Mesh(geometrie(tab), mat)); };
+      ajouter(s.solide, matSolide); ajouter(s.souple, matSouple); ajouter(s.lisse, matLisse); ajouter(s.lames, matLames);
       scene.add(groupe);
-      return { groupe, centre: solide.geometry.boundingSphere.center.clone(), rayon: solide.geometry.boundingSphere.radius + 6, coraux: s.coraux, rochers: s.rochers };
+      const boule = new THREE.Box3().setFromObject(groupe).getBoundingSphere(new THREE.Sphere());
+      return { groupe, centre: boule.center, rayon: boule.radius };
     });
 
     // Surface de l'eau
@@ -760,7 +757,7 @@ export class Rendu {
 
   // ------------------------------------------------------------------ modèles
   async charger() {
-    // Chaque modèle : un fichier JSON (géométrie) et un fichier JPEG (texture), nez vers +Z et dos vers +Y.
+    // Nao : un fichier JSON (géométrie) et un fichier JPEG (texture), nez vers +Z et dos vers +Y.
     const textures = new THREE.TextureLoader();
     const lire = async (nom) => {
       const rep = await fetch('./modeles/' + nom + '.json');
@@ -778,7 +775,7 @@ export class Rendu {
       texture.anisotropy = 4;
       return { geometrie: g, texture };
     };
-    const [nao, corail, rocher] = await Promise.all([lire('nao'), lire('corail'), lire('rocher')]);
+    const nao = await lire('nao');
 
     this.matNao = surface({ texture: nao.texture, lisse: 1, ondule: true, caust: 0.3, rim: 0.5, double: true });
     this.nao = new THREE.Mesh(nao.geometrie, this.matNao);
@@ -794,34 +791,6 @@ export class Rendu {
     this.fantome.renderOrder = 9;
     this.scene.add(this.fantome);
 
-    // Modèles en plusieurs exemplaires : coraux branchus et rochers.
-    const matCorail = surface({ texture: corail.texture, caust: 0.35, rim: 0.45 });
-    const matRocher = surface({ texture: rocher.texture, caust: 0.5, rim: 0.25 });
-    const teintesCorail = [[1, 1, 1], [1.0, 0.75, 1.3], [1.25, 1.1, 0.6], [0.8, 0.95, 1.35], [1.15, 0.85, 0.85]];
-    const teintesRocher = [[0.80, 0.78, 0.92], [0.95, 0.85, 0.80], [0.70, 0.80, 0.98], [1.0, 0.92, 0.86]];
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
-    const lot = (liste, geo, mat, teintes, penche) => {
-      if (!liste.length) return null;
-      const im = new THREE.InstancedMesh(geo, mat, liste.length);
-      liste.forEach((o, i) => {
-        e.set((Math.sin(o.a * 7) * penche), o.a, (Math.cos(o.a * 5) * penche));
-        q.setFromEuler(e);
-        m4.compose(v.set(o.x, o.y, o.z), q, sc.set(o.s, o.s * (0.85 + (o.a % 1) * 0.3), o.s));
-        im.setMatrixAt(i, m4);
-        const t = teintes[o.t % teintes.length];
-        im.setColorAt(i, c.setRGB(t[0], t[1], t[2], THREE.LinearSRGBColorSpace));
-      });
-      im.instanceMatrix.needsUpdate = true;
-      im.instanceColor.needsUpdate = true;
-      im.computeBoundingSphere();
-      return im;
-    };
-    for (const s of this.secteurs) {
-      const a = lot(s.coraux, corail.geometrie, matCorail, teintesCorail, 0.12);
-      const b = lot(s.rochers, rocher.geometrie, matRocher, teintesRocher, 0.5);
-      if (a) s.groupe.add(a);
-      if (b) s.groupe.add(b);
-    }
   }
 
   // ------------------------------------------------------------------ image
@@ -870,7 +839,7 @@ export class Rendu {
       this.eau.material.depthWrite = sous;
       this.rayons.visible = sous;
     }
-    for (const s of this.secteurs) s.groupe.visible = !sous || s.centre.distanceTo(cam) < 95 + s.rayon;
+    for (const s of this.secteurs) s.groupe.visible = !sous || s.centre.distanceTo(cam) < 80 + s.rayon;
     for (let i = 0; i < this.anneaux.length; i++) {
       const a = this.anneaux[i];
       a.pulse = Math.max(0, a.pulse - dt * 2.5);
