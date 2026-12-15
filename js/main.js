@@ -21,15 +21,24 @@ const medailles = (t) => (t > 0 ? MEDAILLES.filter((m) => t <= m.temps).length :
 const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* pas de vibreur */ } };
 
 const $ = (id) => document.getElementById(id);
+// Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
+if (!document.getElementById('titre')) {
+  let deja = true;
+  try { deja = sessionStorage.getItem('sillage.rechargee') === '1'; sessionStorage.setItem('sillage.rechargee', '1'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  if (!deja) location.reload();
+}
+
 const el = {
   jeu: $('jeu'), zone: $('zone'), hud: $('hud'), tour: $('tour'), record: $('record'), chrono: $('chrono'), passage: $('passage'),
   vitesse: $('vitesse'), souffle: $('souffle'), jauge: $('jauge'), souffleTitre: $('souffle-titre'), rythme: $('rythme'), pulsation: $('pulsation'),
   qualite: $('qualite'), message: $('message'), alerte: $('alerte'), joyBase: $('joy-base'), joyPouce: $('joy-pouce'), joyRepos: $('joy-repos'),
-  accueil: $('accueil'), jouer: $('jouer'), arrivee: $('arrivee'), arriveeTitre: $('arrivee-titre'), arriveeTemps: $('arrivee-temps'),
+  titre: $('titre'), plonger: $('plonger'), lagon: $('lagon'), fondu: $('fondu'), jouer: $('jouer'), arrivee: $('arrivee'), arriveeTitre: $('arrivee-titre'), arriveeTemps: $('arrivee-temps'),
   arriveeDetail: $('arrivee-detail'), rejouer: $('rejouer'), son: $('son'), recommencer: $('recommencer'), chargement: $('chargement'), aide: $('aide'),
   objectif: $('objectif'), etiquette: $('etiquette'), lecon: $('lecon'), leconEtape: $('lecon-etape'), leconTexte: $('lecon-texte'), leconPas: $('lecon-pas'),
   passer: $('passer'), palmares: $('palmares'), revoir: $('revoir'), podium: $('podium'), arriveeSuite: $('arrivee-suite'),
-  halo: $('halo'),
+  halo: $('halo'), son2: $('son-2'), lagonObjectif: $('lagon-objectif'), lagonMedailles: $('lagon-medailles'), versLagon: $('vers-lagon'),
+  reglages: $('reglages'), ouvrirReglages: $('ouvrir-reglages'), reglagesFermer: $('reglages-fermer'),
+  bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
   carnet: $('carnet'), carnetTexte: $('carnet-texte'), ouvrirCarnet: $('ouvrir-carnet'), ouvrirCarnet2: $('ouvrir-carnet-2'),
   carnetCopier: $('carnet-copier'), carnetNouveau: $('carnet-nouveau'), carnetFermer: $('carnet-fermer'),
 };
@@ -147,6 +156,7 @@ class Sons {
     if (this.tic) { try { this.tic.stop(); } catch (_) { /* déjà joué */ } }
     this.tic = dans > 0.05 ? this.note(1320, 0.04, 0.03, 'sine', 0, dans) : null;
   }
+  touche() { this.note(520, 0.07, 0.05, 'sine', 420); } // petite bulle sous le doigt, pour chaque bouton
   anneau() { this.note(660, 0.12, 0.08); this.note(990, 0.18, 0.07, 'sine', 0, 0.07); }
   plouf() { this.souffle(0.5, 0.35, 1800); }
   bip(haut) { this.note(haut ? 880 : 440, haut ? 0.5 : 0.16, 0.12, 'triangle'); }
@@ -186,13 +196,14 @@ class Partie {
     this.commandes = new Commandes(el.zone);
     this.pilote = new Pilote(this.moteur, this.piste);
     this.sons = new Sons();
-    this.demo = true;            // écran d'accueil : le pilote automatique nage derrière le titre
+    this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
+    this.ecran = 'titre';        // titre, lagon, jeu
     this.etat = 'decompte';      // decompte, course, arrivee
     this.record = parseFloat(memoire(CLE_RECORD)) || 0;
     this.fantomeRecord = null;
     try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
     this.avant = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
-    this.cam = { face: 0, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
+    this.cam = { face: 0, ox: 0, oy: 0, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
     this.visuel = { roulis: 0, phase: 0, amplitude: 0, inclinaison: 0 };
     this.message = { jusqua: 0 }; this.qualite = { jusqua: 0 }; this.passage = { jusqua: 0 };
     this.acc = 0; this.dernier = 0; this.horloge = 0;
@@ -257,9 +268,28 @@ class Partie {
       else if (q === 'plat') this.dire('À plat !', 'rouge', 0.9, 'moyen');
     };
 
+    el.titre.addEventListener('click', () => this.plonger());
     el.jouer.addEventListener('click', () => this.lancer());
-    el.revoir.addEventListener('click', () => { this.appris = false; this.lancer(); });
-    el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.recommencer(); });
+    el.revoir.addEventListener('click', () => { el.reglages.hidden = true; this.appris = false; this.lancer(); });
+    el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.fondu(); this.recommencer(); });
+    el.versLagon.addEventListener('click', () => this.montrerLagon());
+    el.ouvrirReglages.addEventListener('click', () => { el.reglages.hidden = false; });
+    el.reglagesFermer.addEventListener('click', () => { el.reglages.hidden = true; });
+    el.son2.addEventListener('click', () => this.basculerSon());
+    // Les lieux pas encore ouverts disent ce qui arrive, au lieu de ne rien faire.
+    document.querySelectorAll('.onglet[data-bientot]').forEach((b) => b.addEventListener('click', () => {
+      el.bientotTitre.textContent = b.textContent.trim();
+      el.bientotTexte.textContent = b.dataset.bientot;
+      el.bientot.hidden = false;
+    }));
+    el.bientotFermer.addEventListener('click', () => { el.bientot.hidden = true; });
+    // Chaque bouton répond : une petite bulle et une vibration courte.
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('button');
+      if (!b) return;
+      this.sons.touche(); vibrer(8);
+      if (this.ecran === 'jeu') b.blur(); // sinon la barre d'espace, qui sert à battre, rappuierait sur ce bouton
+    });
     el.recommencer.addEventListener('click', () => {
       if (this.demo || this.ecole) return;
       if (this.etat === 'course') this.noter((c) => { c.relances++; });
@@ -293,7 +323,11 @@ class Partie {
       if (e.repeat) return;
       if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
-      if ((e.code === 'Enter' || e.code === 'Space') && this.demo && this.pret) this.lancer();
+      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden;
+      if (e.code === 'Escape') { if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = true; else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon(); }
+      else if (panneau || (e.target.closest && e.target.closest('button'))) return; // le bouton qui a le focus s'occupe de la touche
+      else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'titre') { e.preventDefault(); this.plonger(); }
+      else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'lagon') this.lancer();
       else if (e.code === 'Enter' && this.etat === 'arrivee') this.recommencer();
     });
     window.addEventListener('resize', () => this.rendu.redimensionner());
@@ -325,8 +359,10 @@ class Partie {
   }
 
   afficherSon() {
-    el.son.setAttribute('aria-pressed', this.sons.voulu ? 'true' : 'false');
-    el.son.textContent = this.sons.voulu ? 'Son : oui' : 'Son : non';
+    for (const b of [el.son, el.son2]) {
+      b.setAttribute('aria-pressed', this.sons.voulu ? 'true' : 'false');
+      b.textContent = this.sons.voulu ? 'Son : oui' : 'Son : non';
+    }
   }
 
   afficherHalo() {
@@ -336,21 +372,29 @@ class Partie {
     el.halo.textContent = oui ? 'Halo lumineux : oui' : 'Halo lumineux : non';
   }
 
+  /** La carte de course du Lagon : record, médailles gagnées, prochain objectif. */
   afficherPalmares() {
     const n = medailles(this.record);
-    el.palmares.hidden = !(this.record > 0);
-    el.palmares.textContent = 'Record ' + formatTemps(this.record) + (n ? ' · médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][n] : '');
-    el.revoir.hidden = !this.appris;
+    el.palmares.textContent = this.record > 0 ? 'Record ' + formatTemps(this.record) : 'Aucun record pour l\'instant';
+    [...el.lagonMedailles.children].forEach((d, k) => { d.className = k < n ? MEDAILLES[k].nom : ''; });
+    const visee = MEDAILLES[n];
+    el.lagonObjectif.textContent = visee ? 'Objectif : ' + visee.titre + ' en ' + formatTemps(visee.temps) : 'Les trois médailles sont à toi';
     el.ouvrirCarnet.hidden = !(this.carnet.jeu > 0);
   }
 
   basculerSon() { this.sons.basculer(); this.afficherSon(); }
 
-  /** Quitte l'écran d'accueil et donne les commandes au joueur. */
-  lancer() {
-    this.demo = false;
-    el.accueil.hidden = true;
-    el.hud.hidden = false;
+  /** Court fondu bleu nuit, pour passer d'un lieu à l'autre sans saute d'image. */
+  fondu() {
+    el.fondu.classList.remove('va');
+    void el.fondu.offsetWidth; // relance l'animation
+    el.fondu.classList.add('va');
+  }
+
+  /** Écran-titre : le premier toucher lance le son et le plein écran, puis mène au jeu.
+      La toute première fois, pas de menu : on plonge droit dans l'apprentissage. */
+  plonger() {
+    if (!this.pret || this.ecran !== 'titre') return;
     if (navigator.maxTouchPoints > 0) {
       // Sur téléphone : plein écran en paysage quand le navigateur l'accepte.
       try {
@@ -358,6 +402,32 @@ class Partie {
         if (p && p.then) p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {});
       } catch (_) { /* refusé : on joue dans la fenêtre */ }
     }
+    this.sons.demarrer();
+    this.sons.touche();
+    el.titre.hidden = true;
+    if (this.appris) { this.fondu(); this.ecran = 'lagon'; el.lagon.hidden = false; this.afficherPalmares(); el.jouer.focus({ preventScroll: true }); }
+    else this.lancer();
+  }
+
+  /** Retour au Lagon, l'accueil du jeu : Nao reprend sa promenade. */
+  montrerLagon() {
+    this.fondu();
+    this.demo = true;
+    this.ecran = 'lagon';
+    el.hud.hidden = true;
+    el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = true;
+    el.lagon.hidden = false;
+    this.afficherPalmares();
+    this.recommencer();
+  }
+
+  /** Quitte le menu et donne les commandes au joueur. */
+  lancer() {
+    this.fondu();
+    this.demo = false;
+    this.ecran = 'jeu';
+    el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = true;
+    el.hud.hidden = false;
     this.sons.demarrer();
     if (this.appris) this.recommencer(); else this.commencerEcole();
   }
@@ -462,7 +532,13 @@ class Partie {
       return;
     }
     if (this.etat === 'course') {
-      m.pas(this.demo || this.auto ? this.pilote.lire() : this.commandes.lire(), DT);
+      let c;
+      if (this.demo) {
+        // Promenade des menus : Nao suit la piste sans battre et sans manquer d'air.
+        m.breath = m.T.breathCapacity;
+        c = this.pilote.lire(); c.kick = false; c.spin = 0;
+      } else c = this.auto ? this.pilote.lire() : this.commandes.lire();
+      m.pas(c, DT);
       this.securiteFond();
       this.tics++;
       this.temps = this.tics * DT;
@@ -502,7 +578,7 @@ class Partie {
       const t = this.temps - this.debutTour;
       this.debutTour = this.temps;
       this.tempsTours.push(t);
-      if (this.demo) { if (faits >= TOURS) this.recommencer(); return; }
+      if (this.demo) return; // la promenade des menus ne s'arrête pas
       el.passage.textContent = 'Tour ' + faits + '   ' + formatTemps(t);
       this.passage.jusqua = this.horloge + 3;
       this.sons.tour();
@@ -694,10 +770,11 @@ class Partie {
     // Plan de présentation : de trois quarts face, pour voir le regard de Nao.
     // Au décompte la caméra part de face et tourne se placer derrière lui ; à l'arrivée elle refait le chemin inverse.
     let face = 0;
-    if (!this.demo && this.etat === 'decompte') { const u = invLerp(0.1, 0.86, 1 - this.decompte / DECOMPTE); face = 1 - u * u * (3 - 2 * u); }
+    if (this.demo) face = 1; // menus : Nao de face, la caméra se balance doucement autour de lui
+    else if (this.etat === 'decompte') { const u = invLerp(0.1, 0.86, 1 - this.decompte / DECOMPTE); face = 1 - u * u * (3 - 2 * u); }
     else if (!this.demo && this.etat === 'arrivee') { c.face = Math.min(1, c.face + dt / 1.7); face = c.face * c.face * (3 - 2 * c.face); }
     if (face > 0) {
-      const an = (m.yaw - face * 146) * DEG, dist = lerp(c.dist, 3.0, face);
+      const an = (c.yaw - face * (146 + (this.demo ? 16 * Math.sin(this.horloge * 0.21) : 0))) * DEG, dist = lerp(c.dist, this.demo ? 3.3 : 3.0, face);
       let ox = fx + Math.sin(an) * dist, oy = fy + lerp(HAUTEUR, 0.38, face), oz = fz - Math.cos(an) * dist;
       if (fy < -0.35) oy = Math.min(oy, -0.2);
       // Même garde-fou que la caméra de poursuite : on ne traverse pas le décor.
@@ -714,11 +791,17 @@ class Partie {
       champ = lerp(champ, 40, face);
       roulisCam *= 1 - face;
     }
-    // À l'arrivée, Nao se range sur le côté de l'image pour laisser la place au résultat.
-    const decale = this.etat === 'arrivee' && !this.demo ? face : 0;
-    if (decale > 0) {
-      const H = 1000, W = H * this.rendu.aspect, paysage = this.rendu.aspect >= 1.2;
-      cam.setViewOffset(W, H, paysage ? W * 0.21 * decale : 0, paysage ? 0 : H * 0.2 * decale, W, H);
+    // Nao se range dans l'image pour laisser la place à ce qui est affiché : résultat à l'arrivée, logo du titre, carte du Lagon.
+    const paysage = this.rendu.aspect >= 1.2;
+    let ox = 0, oy = 0;
+    if (this.ecran === 'titre') oy = paysage ? -0.13 : -0.04;
+    else if (this.ecran === 'lagon') { ox = paysage ? 0.13 : 0; oy = paysage ? 0.05 : 0.17; }
+    else if (this.etat === 'arrivee') { ox = paysage ? 0.21 * face : 0; oy = paysage ? 0 : 0.2 * face; }
+    const suit = this.demo ? 1 - Math.exp(-3 * dt) : 1;
+    c.ox += (ox - c.ox) * suit; c.oy += (oy - c.oy) * suit;
+    if (Math.abs(c.ox) > 0.001 || Math.abs(c.oy) > 0.001) {
+      const H = 1000, W = H * this.rendu.aspect;
+      cam.setViewOffset(W, H, W * c.ox, H * c.oy, W, H);
     } else if (cam.view && cam.view.enabled) cam.clearViewOffset();
 
     cam.position.set(px, py, pz);
@@ -848,8 +931,8 @@ class Partie {
     }
     this.pret = true;
     el.chargement.hidden = true;
-    el.jouer.disabled = false;
-    el.jouer.focus({ preventScroll: true });
+    el.plonger.hidden = false;
+    el.titre.focus({ preventScroll: true });
   }
 }
 

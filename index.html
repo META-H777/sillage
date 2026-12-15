@@ -14,7 +14,9 @@
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
   /* Mise en page : le jeu occupe tout l'écran ; les infos de course sont posées sur les bords, à l'abri des encoches ;
-     les écrans d'accueil et d'arrivée sont des cartes posées par-dessus le récif. Un seul univers visuel, pas de thème clair. */
+     les menus sont des panneaux de verre posés par-dessus le récif, où Nao nage en vrai. Un seul univers visuel, pas de thème clair.
+     Charte : une police (Fredoka), cinq couleurs, des formes rondes, et trois niveaux de boutons :
+     .gros (doré, un seul par écran : l'action principale), .petit et .onglet (verre), .lien (discret). */
   :root {
     --encre: #04233f;      /* bleu nuit des profondeurs : fonds de cartes, ombres */
     --ecume: #f2fcff;      /* blanc d'écume : textes */
@@ -22,6 +24,10 @@
     --or: #ffd25e;         /* or du couchant : parfait, record, bouton principal */
     --corail: #ff6a5c;     /* rouge corail : alerte, choc */
     --voile: rgba(4, 35, 63, 0.62);
+    --verre-haut: rgba(126, 232, 250, 0.30);   /* panneaux de verre : clair en haut… */
+    --verre-bas: rgba(14, 96, 150, 0.50);      /* …plus dense en bas */
+    --verre-bord: rgba(170, 243, 255, 0.78);
+    --rayon: 22px;
     --police: "Fredoka", "Trebuchet MS", system-ui, sans-serif;
     --haut: env(safe-area-inset-top, 0px);
     --bas: env(safe-area-inset-bottom, 0px);
@@ -33,6 +39,14 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--encre); color: var(--ecume); font-family: var(--police); font-weight: 600; }
   body { position: fixed; inset: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
   [hidden] { display: none !important; }
+  .verre { background: linear-gradient(180deg, var(--verre-haut), var(--verre-bas)); border: 1.5px solid var(--verre-bord); border-radius: var(--rayon);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 0 22px rgba(98, 230, 245, 0.22), 0 8px 22px rgba(4, 35, 63, 0.4); text-shadow: 0 1px 3px rgba(4, 35, 63, 0.55); }
+  /* Chaque bouton répond au doigt : il s'enfonce et s'éclaire (le son et la vibration sont ajoutés par le jeu). */
+  button { font-family: var(--police); touch-action: manipulation; transition: transform 0.08s ease-out, filter 0.08s; }
+  button:active:not(:disabled) { transform: scale(0.95); filter: brightness(1.14); }
+  #fondu { position: absolute; inset: 0; background: var(--encre); opacity: 0; pointer-events: none; z-index: 5; }
+  #fondu.va { animation: fondu 0.55s ease-out; }
+  @keyframes fondu { from { opacity: 1; } to { opacity: 0; } }
   #jeu { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #zone { position: absolute; inset: 0; touch-action: none; }
   #alerte { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(190, 20, 30, 0.9) 100%); }
@@ -50,9 +64,11 @@
   #chrono { font-size: clamp(26px, 6.6vmin, 52px); font-weight: 700; line-height: 1; }
   #passage { font-size: clamp(14px, 3.4vmin, 26px); color: var(--or); opacity: 0; transition: opacity 0.3s; }
   .boutons { display: flex; gap: 8px; margin-top: 6px; pointer-events: auto; }
-  .petit { font: 600 clamp(12px, 2.6vmin, 15px) var(--police); color: var(--ecume); background: var(--voile); border: 1.5px solid rgba(242, 252, 255, 0.45); border-radius: 999px; padding: 7px 12px; min-height: 34px; cursor: pointer; }
-  .petit:focus-visible, .gros:focus-visible { outline: 3px solid var(--or); outline-offset: 2px; }
-  .petit[aria-pressed="true"] { background: var(--lagon); color: var(--encre); border-color: var(--lagon); }
+  .petit { font: 600 clamp(13px, 2.8vmin, 16px) var(--police); color: var(--ecume); background: linear-gradient(180deg, var(--verre-haut), var(--verre-bas)); border: 1.5px solid var(--verre-bord); border-radius: 999px; padding: 8px 16px; min-height: 44px; cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 10px rgba(4, 35, 63, 0.35); text-shadow: 0 1px 3px rgba(4, 35, 63, 0.55); }
+  .lien { font: 500 clamp(12px, 2.6vmin, 15px) var(--police); color: var(--ecume); background: none; border: 0; padding: 10px 12px; min-height: 44px; opacity: 0.85; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .petit:focus-visible, .gros:focus-visible, .onglet:focus-visible, .lien:focus-visible, #titre:focus-visible { outline: 3px solid var(--or); outline-offset: 2px; }
+  .petit[aria-pressed="true"] { background: linear-gradient(180deg, #a5f4fb, var(--lagon)); color: var(--encre); border-color: #d6fbff; text-shadow: none; }
 
   .message { position: absolute; left: 0; right: 0; top: 24%; text-align: center; font-weight: 700; opacity: 0; padding: 0 16px; text-wrap: balance; }
   .message.grand { font-size: clamp(56px, 20vmin, 150px); line-height: 1; }
@@ -91,7 +107,9 @@
   :root[data-commande="clavier"] #joy-repos, :root[data-commande="clavier"] .conseil { display: none; }
 
   /* Apprentissage en jouant : une consigne à la fois, le reste de l'affichage attend. */
-  #lecon { position: absolute; left: 50%; top: calc(var(--haut) + 12px); transform: translateX(-50%); width: min(86vw, 640px); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  #lecon { position: absolute; left: 50%; top: calc(var(--haut) + 12px); transform: translateX(-50%); width: min(640px, 100vw - 400px); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  @media (max-aspect-ratio: 6/5) { #lecon { width: 92vw; top: calc(var(--haut) + 64px); } } /* écran étroit : la consigne passe sous les boutons */
+  #hud .petit { min-height: 40px; padding: 6px 13px; } /* en course, les boutons se font petits */
   #lecon-etape { font-size: clamp(11px, 2.6vmin, 16px); letter-spacing: 0.08em; text-transform: uppercase; color: var(--lagon); }
   #lecon-texte { font-size: clamp(18px, 5.2vmin, 34px); font-weight: 700; line-height: 1.15; text-wrap: balance; background: var(--voile); padding: 6px 18px; border-radius: 18px; text-shadow: none; }
   #lecon-pas { font-size: clamp(18px, 5vmin, 30px); letter-spacing: 0.3em; color: var(--or); line-height: 1; }
@@ -111,30 +129,73 @@
   #aide { position: absolute; left: calc(var(--gauche) + 16px); bottom: calc(var(--bas) + 12px); font-size: clamp(11px, 1.9vmin, 15px); font-weight: 500; line-height: 1.5; opacity: 0.8; white-space: pre-line; }
   :root[data-commande="tactile"] #aide { display: none; }
 
-  /* Écrans d'accueil et d'arrivée */
+  /* Écrans posés par-dessus le récif */
   .ecran { position: absolute; inset: 0; display: flex; align-items: center; padding: calc(var(--haut) + 16px) calc(var(--droite) + 16px) calc(var(--bas) + 16px) calc(var(--gauche) + 16px); overflow: auto; }
-  #accueil { justify-content: flex-start; background: linear-gradient(90deg, rgba(4, 35, 63, 0.78) 0%, rgba(4, 35, 63, 0.45) 46%, rgba(4, 35, 63, 0) 78%); }
+
+  /* Écran-titre : le logo, Nao qui nage de face, et tout l'écran pour bouton. */
+  #titre { flex-direction: column; justify-content: space-between; align-items: center; text-align: center; cursor: pointer;
+    background: linear-gradient(180deg, rgba(4, 35, 63, 0.62) 0%, rgba(4, 35, 63, 0) 40%, rgba(4, 35, 63, 0) 64%, rgba(4, 35, 63, 0.7) 100%); }
+  .logo { margin: 0; font-size: clamp(56px, 23vmin, 150px); line-height: 0.95; letter-spacing: 0.05em; font-weight: 700; color: var(--ecume); text-shadow: 0 5px 0 rgba(4, 35, 63, 0.55), 0 0 34px rgba(98, 230, 245, 0.55); white-space: nowrap; }
+  .logo span { display: inline-block; animation: houle 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * 0.13s); }
+  .logo .a { color: var(--or); }
+  @keyframes houle { 50% { transform: translateY(-0.07em); } }
+  .logo.mini { font-size: clamp(26px, 8vmin, 46px); }
+  @media (max-aspect-ratio: 6/5) { #titre .logo { font-size: clamp(40px, 18vw, 150px); } }
+  .sous-titre { margin: 0; font-size: clamp(15px, 3.8vmin, 26px); color: var(--lagon); letter-spacing: 0.06em; }
+  .titre-bas { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .appel { margin: 0; font-size: clamp(18px, 5.4vmin, 32px); font-weight: 700; color: var(--or); text-shadow: 0 2px 8px rgba(4, 35, 63, 0.8); animation: respire 1.8s ease-in-out infinite; }
+  @keyframes respire { 50% { opacity: 0.45; transform: scale(0.97); } }
+  .ordi { display: none; margin: 0; font-size: clamp(12px, 2.4vmin, 15px); font-weight: 500; opacity: 0.75; }
+  @media (hover: hover) and (pointer: fine) { .ordi { display: block; } }
+  .tourne { display: none; margin: 0; font-size: clamp(13px, 2.9vmin, 17px); color: var(--ecume); opacity: 0.85; }
+  @media (orientation: portrait) { .tourne { display: block; } }
+  #chargement { margin: 0; font-size: clamp(13px, 2.8vmin, 16px); font-weight: 500; opacity: 0.9; }
+
+  /* Le Lagon : l'accueil. Nao au milieu, la course sous le pouce droit, les autres lieux sous le pouce gauche. */
+  #lagon { display: grid; grid-template: "logo ." auto ". ." 1fr "onglets course" auto / 1fr auto; gap: 12px; align-items: end; overflow: hidden;
+    background: linear-gradient(180deg, rgba(4, 35, 63, 0.5) 0%, rgba(4, 35, 63, 0) 26%, rgba(4, 35, 63, 0) 58%, rgba(4, 35, 63, 0.62) 100%); }
+  #lagon-logo { grid-area: logo; align-self: start; display: flex; flex-direction: column; gap: 2px; }
+  #lagon-logo .sous-titre { font-size: clamp(12px, 2.8vmin, 16px); }
+  #onglets { grid-area: onglets; display: flex; gap: clamp(8px, 2vmin, 14px); }
+  .onglet { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: clamp(64px, 17vmin, 86px); aspect-ratio: 1; padding: 0; color: var(--ecume); font: 600 clamp(11px, 2.5vmin, 14px) var(--police); cursor: pointer; border-radius: 20px; }
+  .onglet svg { width: 42%; height: 42%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .onglet[data-bientot] { color: rgba(242, 252, 255, 0.78); }
+  .onglet[data-bientot]::after { content: "Bientôt"; position: absolute; top: -8px; right: -6px; font-size: 10px; font-weight: 700; background: var(--or); color: var(--encre); padding: 2px 7px; border-radius: 999px; text-shadow: none; }
+  #course { grid-area: course; width: min(310px, 46vw); padding: clamp(12px, 3vmin, 18px); display: flex; flex-direction: column; gap: clamp(4px, 1.4vmin, 9px); }
+  .etiquette { font-size: clamp(10px, 2.3vmin, 13px); letter-spacing: 0.12em; text-transform: uppercase; color: var(--lagon); }
+  #course h3 { margin: 0; font-size: clamp(18px, 4.8vmin, 26px); font-weight: 700; line-height: 1.05; }
+  #palmares, #lagon-objectif { margin: 0; font-size: clamp(12px, 2.9vmin, 16px); font-weight: 500; font-variant-numeric: tabular-nums; }
+  #lagon-objectif { color: var(--or); font-weight: 600; }
+  #lagon-medailles { display: flex; gap: 6px; }
+  #lagon-medailles i { width: clamp(14px, 3.6vmin, 20px); aspect-ratio: 1; border-radius: 50%; border: 2px dashed rgba(242, 252, 255, 0.5); }
+  #lagon-medailles i.bronze { background: #e39a5b; border: 2px solid #f6c79b; }
+  #lagon-medailles i.argent { background: #d5e3ec; border: 2px solid #fff; }
+  #lagon-medailles i.or { background: var(--or); border: 2px solid #fff0b8; }
+  #course .gros { align-self: stretch; margin-top: 4px; }
+  @media (max-aspect-ratio: 6/5) {
+    #lagon { grid-template: "logo" auto "." 1fr "course" auto "onglets" auto / 1fr; justify-items: center; }
+    #lagon-logo { align-items: center; }
+    #course { width: min(360px, 100%); }
+  }
+
+  /* Panneaux par-dessus le Lagon : réglages, « bientôt », carnet. */
+  .voile { justify-content: center; background: rgba(4, 35, 63, 0.66); z-index: 3; }
+  .voile .carte { margin: auto; max-width: none; width: min(420px, 100%); padding: clamp(14px, 3.6vmin, 22px); align-items: stretch; text-align: center; }
+  .voile h2 { font-size: clamp(22px, 6vmin, 34px); color: var(--ecume); }
+  .voile p { margin: 0; font-size: clamp(14px, 3.2vmin, 18px); font-weight: 500; line-height: 1.4; }
+  .voile .petit { width: 100%; }
   /* Arrivée : le résultat à droite, Nao de face à gauche (en portrait : résultat en bas, Nao en haut). */
   #arrivee { justify-content: flex-end; text-align: center; background: linear-gradient(270deg, rgba(4, 35, 63, 0.9) 0%, rgba(4, 35, 63, 0.74) 42%, rgba(4, 35, 63, 0) 74%); }
   @media (max-aspect-ratio: 6/5) { #arrivee { justify-content: center; align-items: flex-end; background: linear-gradient(0deg, rgba(4, 35, 63, 0.92) 0%, rgba(4, 35, 63, 0.78) 50%, rgba(4, 35, 63, 0) 80%); } }
   .carte { display: flex; flex-direction: column; gap: clamp(8px, 2.2vmin, 18px); max-width: min(520px, 100%); margin: auto 0; }
   #arrivee .carte { align-items: center; margin: auto 0; width: min(520px, 54%); gap: clamp(6px, 1.8vmin, 16px); }
   @media (max-aspect-ratio: 6/5) { #arrivee .carte { margin: 0 auto; width: auto; } }
-  h1 { margin: 0; font-size: clamp(44px, 15vmin, 112px); line-height: 0.95; letter-spacing: 0.04em; font-weight: 700; color: var(--ecume); text-shadow: 0 4px 0 rgba(4, 35, 63, 0.55); }
-  h1 span { color: var(--or); }
   h2 { margin: 0; font-size: clamp(30px, 9vmin, 72px); line-height: 1; font-weight: 700; color: var(--or); text-wrap: balance; }
-  .sous-titre { margin: 0; font-size: clamp(15px, 3.6vmin, 24px); color: var(--lagon); }
-  #palmares { margin: 0; font-size: clamp(14px, 3.2vmin, 20px); color: var(--or); }
   .rangee { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: auto; }
-  .ordi { display: none; margin: 0; font-size: clamp(12px, 2.4vmin, 15px); font-weight: 500; opacity: 0.75; }
-  @media (hover: hover) and (pointer: fine) { .ordi { display: block; } }
-  .tourne { display: none; margin: 0; font-size: clamp(13px, 2.9vmin, 17px); color: var(--or); }
-  @media (orientation: portrait) { .tourne { display: block; } #accueil { background: rgba(4, 35, 63, 0.62); } }
-  .gros { align-self: flex-start; font: 700 clamp(20px, 5vmin, 30px) var(--police); color: var(--encre); background: var(--or); border: 0; border-radius: 999px; padding: clamp(10px, 2.6vmin, 16px) clamp(30px, 8vmin, 56px); box-shadow: 0 5px 0 #b9862a; cursor: pointer; }
-  .gros:active { transform: translateY(3px); box-shadow: 0 2px 0 #b9862a; }
+  .gros { align-self: flex-start; font: 700 clamp(20px, 5vmin, 30px) var(--police); color: var(--encre); background: linear-gradient(180deg, #ffe89a, var(--or) 55%, #f5b93f); border: 0; border-radius: 999px; padding: clamp(10px, 2.6vmin, 16px) clamp(30px, 8vmin, 56px); min-height: 48px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 5px 0 #b9862a, 0 10px 20px rgba(4, 35, 63, 0.4); cursor: pointer; }
+  .gros:active:not(:disabled) { transform: translateY(3px) scale(0.98); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 2px 0 #b9862a; }
   .gros:disabled { opacity: 0.5; cursor: default; }
   #arrivee .gros { align-self: center; }
-  #chargement { margin: 0; font-size: clamp(12px, 2.6vmin, 15px); font-weight: 500; opacity: 0.85; }
   #arrivee-temps { font-size: clamp(40px, 13vmin, 96px); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   #podium { display: flex; gap: clamp(8px, 2.4vmin, 18px); }
   .medaille { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: clamp(74px, 19vmin, 112px); aspect-ratio: 1; border-radius: 50%; border: 3px dashed rgba(242, 252, 255, 0.4); color: rgba(242, 252, 255, 0.6); font-size: clamp(11px, 2.6vmin, 15px); font-variant-numeric: tabular-nums; }
@@ -144,18 +205,19 @@
   .medaille.gagnee.argent { background: #d5e3ec; border-color: #ffffff; }
   .medaille.gagnee.or { background: var(--or); border-color: #fff0b8; }
   #arrivee-suite { margin: 0; font-size: clamp(14px, 3.4vmin, 22px); color: var(--lagon); }
-  #carnet { justify-content: center; background: rgba(4, 35, 63, 0.92); }
-  #carnet .carte { margin: auto; max-width: min(640px, 100%); }
-  #carnet h2 { font-size: clamp(22px, 6vmin, 40px); }
+  #carnet { background: rgba(4, 35, 63, 0.9); z-index: 4; }
+  #carnet .carte { width: min(640px, 100%); text-align: left; }
+  #carnet .petit { width: auto; }
   #carnet-texte { margin: 0; font: 500 clamp(12px, 2.8vmin, 16px)/1.6 var(--police); white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
   #arrivee-detail { margin: 0; font-size: clamp(14px, 3.4vmin, 24px); font-weight: 500; white-space: pre-line; line-height: 1.5; font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible, .logo span, .appel { animation: none !important; } }
 </style>
 </head>
 <body>
 <canvas id="jeu"></canvas>
 <div id="zone"></div>
 <div id="alerte"></div>
+<div id="fondu"></div>
 
 <div id="hud" hidden>
   <div class="coin g"><div id="tour">TOUR 1/3</div><div id="record">Record  -:--.--</div><div id="objectif"></div></div>
@@ -181,20 +243,60 @@
 A / E : vrille · R : recommencer · M : son</div>
 </div>
 
-<section id="accueil" class="ecran">
-  <div class="carte">
-    <h1>SILL<span>A</span>GE</h1>
-    <p class="sous-titre">Récif du Couchant · 3 tours contre la montre</p>
-    <p id="palmares" hidden></p>
-    <p class="ordi">Sur ordinateur, ça se joue aussi aux flèches et à la barre d'espace.</p>
+<section id="titre" class="ecran" role="button" tabindex="0" aria-label="Sillage. Touche pour plonger.">
+  <div>
+    <h1 class="logo" aria-hidden="true"><span style="--i:0">S</span><span style="--i:1">I</span><span style="--i:2">L</span><span style="--i:3">L</span><span class="a" style="--i:4">A</span><span style="--i:5">G</span><span style="--i:6">E</span></h1>
+    <p class="sous-titre">Récif du Couchant</p>
+  </div>
+  <div class="titre-bas">
     <p class="tourne">Tourne ton téléphone en paysage pour mieux voir le récif.</p>
-    <button class="gros" id="jouer" type="button" disabled>Jouer</button>
-    <div class="rangee">
-      <button class="petit" id="revoir" type="button" hidden>Réapprendre les gestes</button>
-      <button class="petit" id="ouvrir-carnet" type="button" hidden>Carnet de test</button>
-      <button class="petit" id="halo" type="button" aria-pressed="true">Halo lumineux : oui</button>
-    </div>
+    <p class="appel" id="plonger" hidden>Touche pour plonger</p>
     <p id="chargement">Nao arrive…</p>
+    <p class="ordi">Sur ordinateur, ça se joue aussi aux flèches et à la barre d'espace.</p>
+  </div>
+</section>
+
+<section id="lagon" class="ecran" hidden>
+  <div id="lagon-logo">
+    <div class="logo mini" aria-hidden="true">SILL<span class="a" style="animation: none">A</span>GE</div>
+    <p class="sous-titre">Le Lagon</p>
+  </div>
+  <nav id="onglets" aria-label="Lieux du Lagon">
+    <button class="onglet verre" type="button" data-bientot="Le Garage arrive : des robes et des sillages pour Nao, à gagner en course.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15c3-1.500 5.500-5 7-11 1 5 3 8.500 7 11M3 20c2-1.600 4-1.600 6 0s4 1.600 6 0 4-1.600 6 0"/></svg>Nao</button>
+    <button class="onglet verre" type="button" data-bientot="La Boutique arrive : tu y dépenseras les coquillages gagnés en course.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20c-5 0-8-3-8-7 0-5 4-9 8-9s8 4 8 9c0 4-3 7-8 7zM12 20V4M12 20L6 7M12 20l6-13"/></svg>Boutique</button>
+    <button class="onglet verre" type="button" data-bientot="Les Défis arrivent : chaque jour, le même récif avec une règle qui change.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4M6 5h11l-2.500 3.500L17 12H6"/></svg>Défis</button>
+    <button class="onglet verre" id="ouvrir-reglages" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Réglages</button>
+  </nav>
+  <div id="course" class="verre">
+    <div class="etiquette">Contre-la-montre · 3 tours</div>
+    <h3>Récif du Couchant</h3>
+    <div id="lagon-medailles" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p id="palmares">Aucun record pour l'instant</p>
+    <p id="lagon-objectif"></p>
+    <button class="gros" id="jouer" type="button">Jouer</button>
+  </div>
+</section>
+
+<section id="reglages" class="ecran voile" hidden>
+  <div class="carte verre">
+    <h2>Réglages</h2>
+    <button class="petit" id="son-2" type="button" aria-pressed="true">Son : oui</button>
+    <button class="petit" id="halo" type="button" aria-pressed="true">Halo lumineux : oui</button>
+    <button class="petit" id="revoir" type="button">Réapprendre les gestes</button>
+    <button class="petit" id="ouvrir-carnet" type="button">Carnet de test</button>
+    <button class="lien" id="reglages-fermer" type="button">Fermer</button>
+  </div>
+</section>
+
+<section id="bientot" class="ecran voile" hidden>
+  <div class="carte verre">
+    <h2 id="bientot-titre">Bientôt</h2>
+    <p id="bientot-texte"></p>
+    <button class="petit" id="bientot-fermer" type="button">D'accord</button>
   </div>
 </section>
 
@@ -206,18 +308,21 @@ A / E : vrille · R : recommencer · M : son</div>
     <p id="arrivee-suite"></p>
     <p id="arrivee-detail"></p>
     <button class="gros" id="rejouer" type="button">Rejouer</button>
-    <button class="petit" id="ouvrir-carnet-2" type="button">Carnet de test</button>
+    <div class="rangee">
+      <button class="petit" id="vers-lagon" type="button">Retour au Lagon</button>
+      <button class="lien" id="ouvrir-carnet-2" type="button">Carnet de test</button>
+    </div>
   </div>
 </section>
 
-<section id="carnet" class="ecran" hidden>
-  <div class="carte">
+<section id="carnet" class="ecran voile" hidden>
+  <div class="carte verre">
     <h2>Carnet de test</h2>
     <p id="carnet-texte"></p>
     <div class="rangee">
       <button class="petit" id="carnet-fermer" type="button">Fermer</button>
       <button class="petit" id="carnet-copier" type="button">Copier</button>
-      <button class="petit" id="carnet-nouveau" type="button">Nouveau testeur : tout effacer</button>
+      <button class="lien" id="carnet-nouveau" type="button">Nouveau testeur : tout effacer</button>
     </div>
   </div>
 </section>
