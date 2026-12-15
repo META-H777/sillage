@@ -1067,6 +1067,24 @@ export class Rendu {
     P.g.attributes.aInfo.needsUpdate = true;
   }
 
+  /** Passe sa robe au rival (même format que celles du Garage, voir js/rivaux.js). */
+  habillerRival(robe) {
+    this.robeRival = robe;
+    if (!this.matRival || !robe) return;
+    const u = this.matRival.uniforms;
+    u.uDos.value.fromArray(robe.dos); u.uDosFonce.value.fromArray(robe.dosFonce); u.uVentre.value.fromArray(robe.ventre);
+    u.uFlamme.value.fromArray(robe.flamme); u.uIris.value.fromArray(robe.iris); u.uIrisFonce.value.fromArray(robe.irisFonce);
+    u.uRobeFx.value.set(robe.lueur, robe.motif, robe.brillance);
+  }
+
+  /** Le rival s'efface quand il passe tout près de la caméra ou à travers Nao : il ne bouche jamais la vue. */
+  opaciteRival(o) {
+    const m = this.matRival;
+    if (!m) return;
+    m.uniforms.uOpacite.value = o;
+    m.transparent = o < 0.995;
+  }
+
   /** Passe une robe du Garage à Nao (couleurs en valeurs d'écran, voir js/garage.js). Sans effet tant que Nao n'est pas chargé. */
   habiller(robe) {
     this.robe = robe;
@@ -1117,6 +1135,15 @@ export class Rendu {
     this.fantome.visible = false;
     this.fantome.renderOrder = 9;
     this.scene.add(this.fantome);
+    // Le rival des duels : un vrai dauphin, avec ses yeux et sa robe à lui (voir habillerRival).
+    this.matRival = surface({ nao: true, lisse: 1, ondule: true, caust: 0.3, rim: 0.5, double: true });
+    this.rival = new THREE.Mesh(nao.geometrie, this.matRival);
+    this.rival.matrixAutoUpdate = false;
+    this.rival.frustumCulled = false;
+    this.rival.visible = false;
+    this.rival.renderOrder = 8;
+    this.scene.add(this.rival);
+    this.habillerRival(this.robeRival);
 
   }
 

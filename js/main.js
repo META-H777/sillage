@@ -6,6 +6,7 @@ import { Rendu, poser } from './rendu.js';
 import { Commandes } from './commandes.js';
 import { Garage, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
 import { Defis, formatReste } from './defi.js';
+import { Rivaux, RIVAUX, rival, formatAvance } from './rivaux.js';
 
 const DT = 1 / 60;
 const TOURS = 3;
@@ -18,6 +19,7 @@ const CLE_HALO = 'sillage.halo';
 const CLE_CARNET = 'sillage.carnet';
 const CLE_GARAGE = 'sillage.garage';
 const CLE_DEFI = 'sillage.defi';
+const CLE_RIVAUX = 'sillage.rivaux';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 // Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
 const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 105 }, { nom: 'argent', titre: 'Argent', temps: 92 }, { nom: 'or', titre: 'Or', temps: 82 }];
@@ -26,9 +28,9 @@ const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } c
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('defi')) {
+if (!document.getElementById('rivaux')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === 'defi'; sessionStorage.setItem('sillage.rechargee', 'defi'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'rivaux'; sessionStorage.setItem('sillage.rechargee', 'rivaux'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -44,6 +46,8 @@ const el = {
   reglages: $('reglages'), ouvrirReglages: $('ouvrir-reglages'), reglagesFermer: $('reglages-fermer'),
   defi: $('defi'), ouvrirDefi: $('ouvrir-defi'), defiNom: $('defi-nom'), defiTexte: $('defi-texte'), defiGain: $('defi-gain'), defiSerie: $('defi-serie'),
   defiEtat: $('defi-etat'), defiJouer: $('defi-jouer'), defiFermer: $('defi-fermer'), defiSuivi: $('defi-suivi'),
+  rivaux: $('rivaux'), ouvrirRivaux: $('ouvrir-rivaux'), rivauxResume: $('rivaux-resume'), rivauxListe: $('rivaux-liste'), rivalTexte: $('rival-texte'),
+  rivalDefier: $('rival-defier'), rivauxFermer: $('rivaux-fermer'), nomRival: $('nom-rival'),
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
   garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
   garageAction: $('garage-action'), arriveeGain: $('arrivee-gain'), gainTotal: $('gain-total'), gainDetail: $('gain-detail'), versGarage: $('vers-garage'),
@@ -60,6 +64,9 @@ function formatTemps(s) {
 }
 
 /** Un écart au fantôme : « −0,42 » devant lui, « +1,10 » derrière. */
+/** Une couleur de robe (trois valeurs de 0 à 1) pour la page. */
+function couleur(c) { return 'rgb(' + c.map((v) => Math.round(v * 255)).join(',') + ')'; }
+
 function formatEcart(s) {
   const v = Math.abs(s).toFixed(2).replace('.', ',');
   return (v === '0,00' ? '±' : s < 0 ? '−' : '+') + v;
@@ -261,6 +268,12 @@ class Partie {
     this.carnet = lireCarnet();
     // Le Garage : la bourse de coquillages, ce que Nao possède et ce qu'il porte.
     this.defis = new Defis(() => memoire(CLE_DEFI), (t) => { if (!this.fige) memoire(CLE_DEFI, t); });
+    // Les duels : le tableau de chasse, le rival défié (rien : contre-la-montre) et les courses enregistrées des rivaux.
+    this.rivaux = new Rivaux(() => memoire(CLE_RIVAUX), (t) => { if (!this.fige) memoire(CLE_RIVAUX, t); });
+    this.duel = null; this.rival = null; this.suivi = null; this.duelSuivant = null; this.rivalArrive = false;
+    this.rivalVu = this.rivaux.prochain().id;
+    this.parcours = null;
+    fetch('./modeles/rivaux.json').then((r) => (r.ok ? r.json() : null)).then((d) => { this.parcours = d; this.afficherRivaux(); }).catch(() => { /* sans ses rivaux, le jeu reste un contre-la-montre */ });
     this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medailles(this.record));
     this.rayon = 'robe';
     this.choix = { robe: this.garage.porte.robe, sillage: this.garage.porte.sillage }; // ce qui est regardé dans la vitrine
@@ -327,8 +340,19 @@ class Partie {
 
     el.titre.addEventListener('click', () => this.plonger());
     el.jouer.addEventListener('click', () => this.lancer());
+    if (el.rivaux) {
+      el.ouvrirRivaux.addEventListener('click', () => { this.rivalVu = this.rivaux.prochain().id; this.afficherRivaux(); el.rivaux.hidden = false; el.rivalDefier.focus({ preventScroll: true }); });
+      el.rivauxFermer.addEventListener('click', () => { el.rivaux.hidden = true; });
+      el.rivauxListe.addEventListener('click', (e) => {
+        const b = e.target.closest && e.target.closest('.rival');
+        if (!b || b.disabled) return;
+        this.rivalVu = b.dataset.rival;
+        this.afficherRivaux();
+      });
+      el.rivalDefier.addEventListener('click', () => { if (this.parcours) this.lancer(this.rivalVu); });
+    }
     el.revoir.addEventListener('click', () => { el.reglages.hidden = true; this.appris = false; this.lancer(); });
-    el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.fondu(); this.recommencer(); });
+    el.rejouer.addEventListener('click', () => { this.noter((c) => { c.rejouees++; }); this.fondu(); this.rejouer(); });
     el.versLagon.addEventListener('click', () => this.montrerLagon());
     if (el.garage) {
       el.ouvrirGarage.addEventListener('click', () => this.ouvrirGarage());
@@ -397,18 +421,18 @@ class Partie {
     el.carnetNouveau.addEventListener('click', () => {
       // Remet l'appareil à neuf pour le testeur suivant : apprentissage, record, fantôme et carnet.
       this.fige = true; // plus rien ne doit être réécrit pendant le rechargement
-      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE, CLE_DEFI].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE, CLE_DEFI, CLE_RIVAUX].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
       location.reload();
     });
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'KeyR' && !this.demo && !this.ecole) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
-      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden;
+      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden || !el.rivaux.hidden;
       if (e.code === 'KeyP' && !panneau) { if (this.enPause) this.reprendre(); else this.pauser(); return; }
       if (this.fin && !this.fin.fini && e.code !== 'Enter') this.passerFin();
       if (e.code === 'Escape') {
-        if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = true;
+        if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = el.rivaux.hidden = true;
         else if (this.ecran === 'garage') this.fermerGarage();
         else if (this.enPause) this.reprendre();
         else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon();
@@ -417,7 +441,7 @@ class Partie {
       else if (panneau || (e.target.closest && e.target.closest('button'))) return; // le bouton qui a le focus s'occupe de la touche
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'titre') { e.preventDefault(); this.plonger(); }
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'lagon') this.lancer();
-      else if (e.code === 'Enter' && this.etat === 'arrivee') this.recommencer();
+      else if (e.code === 'Enter' && this.etat === 'arrivee') this.rejouer();
     });
     window.addEventListener('resize', () => this.rendu.redimensionner());
     // Le téléphone passe à autre chose (appel, notification, autre appli) : la course se met en pause toute seule.
@@ -473,6 +497,43 @@ class Partie {
     el.ouvrirCarnet.hidden = !(this.carnet.jeu > 0);
     this.afficherBourse();
     this.afficherDefi();
+    this.afficherRivaux();
+  }
+
+  // ------------------------------------------------------------------ duels
+  /** Le bouton Duel de la carte de course et le panneau des rivaux : qui est battu, qui est ouvert, qui est choisi. */
+  afficherRivaux() {
+    if (!el.rivaux) return;
+    const prochain = this.rivaux.prochain(), tous = this.rivaux.tousBattus();
+    el.ouvrirRivaux.hidden = !this.appris; // les duels viennent après l'école
+    el.ouvrirRivaux.style.setProperty('--robe', couleur(prochain.robe.dos));
+    el.rivauxResume.textContent = tous ? 'Duels : tous battus ✓' : 'Duel : ' + prochain.nom + ' ›';
+    if (!this.rivaux.ouvert(this.rivalVu)) this.rivalVu = prochain.id;
+    const vu = rival(this.rivalVu);
+    el.rivauxListe.replaceChildren(...RIVAUX.map((r, k) => {
+      const ouvert = this.rivaux.ouvert(r.id), battu = this.rivaux.battu(r.id);
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'rival'; b.dataset.rival = r.id; b.disabled = !ouvert;
+      b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', r === vu ? 'true' : 'false');
+      const p = document.createElement('i'); p.className = 'pastille'; p.style.setProperty('--robe', couleur(r.robe.dos));
+      const nom = document.createElement('b'); nom.textContent = r.nom;
+      const t = document.createElement('span'); t.textContent = formatTemps(r.vise);
+      const e = document.createElement('em');
+      if (battu) e.textContent = 'Battu ✓';
+      else if (!ouvert) e.textContent = 'Bats ' + RIVAUX[k - 1].nom;
+      else { e.innerHTML = '<svg class="coq" viewBox="0 0 24 24" aria-hidden="true"><use href="#coquillage"/></svg>'; e.append('+' + r.prime); }
+      b.append(p, nom, t, e);
+      return b;
+    }));
+    el.rivalTexte.textContent = vu.devise + (this.record > 0 ? ' Ton record : ' + formatTemps(this.record) + '.' : '');
+    el.rivalDefier.textContent = !this.parcours ? 'Chargement…' : (this.rivaux.battu(vu.id) ? 'Rebattre ' : 'Défier ') + vu.nom;
+    el.rivalDefier.disabled = !this.parcours;
+  }
+
+  /** Le bouton principal de l'arrivée : la même course, ou le rival suivant après une première victoire. */
+  rejouer() {
+    if (this.duelSuivant) this.duel = this.duelSuivant;
+    this.recommencer();
   }
 
   // ------------------------------------------------------------------ défi du jour
@@ -637,7 +698,7 @@ class Partie {
     this.demo = true;
     this.ecran = 'lagon';
     el.hud.hidden = true;
-    el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = true;
+    el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = el.rivaux.hidden = true;
     if (el.garage) el.garage.hidden = true;
     el.lagon.hidden = false;
     this.porterTenue();
@@ -645,12 +706,13 @@ class Partie {
     this.recommencer();
   }
 
-  /** Quitte le menu et donne les commandes au joueur. */
-  lancer() {
+  /** Quitte le menu et donne les commandes au joueur. duel : le rival défié ; rien pour un contre-la-montre. */
+  lancer(duel = null) {
+    this.duel = this.appris && rival(duel) ? duel : null;
     this.fondu();
     this.demo = false;
     this.ecran = 'jeu';
-    el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = true;
+    el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = el.rivaux.hidden = true;
     if (el.garage) el.garage.hidden = true;
     this.porterTenue();
     el.hud.hidden = false;
@@ -680,6 +742,18 @@ class Partie {
     if (el.pause) el.pause.hidden = true;
     this.fin = null; this.fete = null;
     this.ecartVu = null; this.ecartProchain = 0;
+    // Ce que Nao poursuit : son rival en duel, sinon le fantôme de son record.
+    const defie = !this.demo && this.duel && this.parcours ? rival(this.duel) : null;
+    this.rival = defie && this.parcours[defie.id] && this.rivaux.ouvert(defie.id) ? defie : null;
+    this.suivi = this.rival ? this.parcours[this.rival.id] : this.fantomeRecord;
+    this.rivalArrive = false; this.duelSuivant = null;
+    if (el.nomRival) {
+      el.nomRival.hidden = true;
+      const robe = this.rival ? couleur(this.rival.robe.dos) : '';
+      el.barreFantome.style.background = robe; el.barreFantome.style.boxShadow = robe ? '0 0 8px ' + robe : '';
+      if (this.rival) { this.rendu.habillerRival(this.rival.robe); el.nomRival.textContent = this.rival.nom; el.nomRival.style.setProperty('--robe', couleur(this.rival.robe.flamme)); }
+    }
+    if (this.rendu.rival) this.rendu.rival.visible = false;
     this.tracerFantome();
     el.hud.dataset.fin = '0';
     el.arrivee.hidden = true;
@@ -853,6 +927,9 @@ class Partie {
     // Le défi du jour : payé une fois, le jour où il est réussi dans une course finie.
     const defi = this.auto ? null : this.defis.finir(this.chiffres(), avant);
     if (gain && defi && defi.prime > 0) { gain.total += defi.prime; gain.lignes.push(['Défi', defi.prime]); }
+    // Le duel : il suffit d'arriver avant le rival ; la prime est payée à la première victoire, et le suivant s'ouvre.
+    const duel = !this.auto && this.rival ? this.rivaux.juger(this.rival.id, this.temps, this.suivi.temps) : null;
+    if (gain && duel && duel.prime > 0) { gain.total += duel.prime; gain.lignes.push(['Duel', duel.prime]); }
     if (gain) this.garage.gagner(gain.total);
     if (el.arriveeGain) {
       el.arriveeGain.hidden = !gain;
@@ -861,13 +938,20 @@ class Partie {
         const primes = gain.lignes.filter((l) => ['Bronze', 'Argent', 'Or'].includes(l[0]));
         const detail = gain.lignes.filter((l) => !primes.includes(l)).map((l) => l[0] + ' ' + l[1]);
         if (primes.length) detail.push((primes.length > 1 ? 'Médailles ' : 'Médaille ') + primes.reduce((t, l) => t + l[1], 0));
+        // Quand tout tombe d'un coup (défi, duel, médailles), les gains de la course elle-même se regroupent : la ligne tient sur l'écran.
+        if (detail.length > 4) {
+          const course = gain.lignes.filter((l) => ['Anneaux', 'Arrivée', 'Record'].includes(l[0]));
+          const reste = detail.filter((d) => !course.some((l) => d === l[0] + ' ' + l[1]));
+          detail.length = 0;
+          detail.push('Course ' + course.reduce((t, l) => t + l[1], 0), ...reste);
+        }
         el.gainDetail.textContent = detail.join(' · ');
       }
       const offre = this.garage.aPortee();
       el.versGarage.hidden = !offre;
       if (offre) el.versGarage.textContent = 'Garage : ' + offre.article.nom + ' ›';
     }
-    el.arriveeTitre.textContent = total > avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
+    el.arriveeTitre.textContent = duel && duel.prime > 0 ? 'Victoire !' : total > avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
     this.ecrire(el.arriveeTemps, formatTemps(0.001));
     // Le podium arrive vide ; la séquence de fin y frappe les médailles une par une.
     el.podium.replaceChildren(...MEDAILLES.map((md) => {
@@ -883,13 +967,23 @@ class Partie {
       ? suivante.titre + ' : il te manque ' + (this.record - suivante.temps).toFixed(2).replace('.', ',') + ' s'
       : 'Les trois médailles sont à toi. Bats ton fantôme !';
     if (defi && defi.reussi && !defi.deja) el.arriveeSuite.textContent = defi.texte;
+    this.duelSuivant = null;
+    let bouton = 'Rejouer';
+    if (duel) {
+      const nom = this.rival.nom, de = formatAvance(duel.ecart);
+      if (!duel.victoire) { el.arriveeSuite.textContent = nom + ' te devance ' + de + '. Prends ta revanche !'; bouton = 'Revanche'; }
+      else if (duel.prime > 0 && duel.suivant) { el.arriveeSuite.textContent = 'Tu bats ' + nom + ' ' + de + '. ' + duel.suivant.nom + ' t\'attend !'; this.duelSuivant = duel.suivant.id; bouton = 'Défier ' + duel.suivant.nom; }
+      else if (duel.prime > 0) el.arriveeSuite.textContent = 'Tu bats ' + nom + ' ' + de + '. Le récif a sa nouvelle légende !';
+      else el.arriveeSuite.textContent = 'Tu bats encore ' + nom + ', ' + de + '.';
+    }
+    el.rejouer.textContent = bouton;
     el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ')
       + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Chaîne ×' + this.chaineMax
       + (defi && !defi.reussi ? ' · ' + defi.texte : this.nouveauRecord ? '' : ' · Record ' + formatTemps(this.record));
     this.message.jusqua = 0;
     this.qualite.jusqua = 0;
     this.sons.guide(0);
-    if (gagnees > 0 || this.nouveauRecord || (defi && defi.prime > 0)) this.sons.reussi();
+    if (gagnees > 0 || this.nouveauRecord || (defi && defi.prime > 0) || (duel && duel.victoire)) this.sons.reussi();
     this.noter((c) => { c.finies++; c.temps.push(+this.temps.toFixed(2)); if (c.temps.length > 12) c.temps.shift(); });
     this.rangerCarnet();
     this.afficherPalmares();
@@ -906,7 +1000,7 @@ class Partie {
       tGain, duree: tSuite + 0.3,
     };
     // Nao fête : une vrille s'il y a une médaille de plus ou un record, et une gerbe d'étoiles ou de bulles.
-    this.fete = { debut: this.horloge + 0.45, vrille: total > avant || this.nouveauRecord || !!(defi && defi.prime > 0), gerbe: false };
+    this.fete = { debut: this.horloge + 0.45, vrille: total > avant || this.nouveauRecord || !!(defi && defi.prime > 0) || !!(duel && duel.victoire), gerbe: false };
     let sansAnimation = false;
     try { sansAnimation = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { /* vieux navigateur */ }
     if (sansAnimation) this.passerFin(true);
@@ -1072,6 +1166,7 @@ class Partie {
 
     this.fantome();
     this.camera(dt, x, y, z);
+    this.etiquetteRival();
     this.infos(dt);
     this.sequenceFin();
     const sJoueur = this.piste.projeter(m.pos);
@@ -1082,7 +1177,7 @@ class Partie {
 
   /** Prépare l'écart en direct : pour chaque image du fantôme (une tous les dixièmes de seconde), les mètres parcourus depuis le départ. */
   tracerFantome() {
-    const g = this.fantomeRecord;
+    const g = this.suivi;
     if (!g || !g.images || g.images.length < 3) { this.trace = null; return; }
     if (this.trace && this.trace.de === g) return;
     const L = this.piste.longueur, n = g.images.length, m = new Float32Array(n), p = { x: 0, y: 0, z: 0 };
@@ -1097,41 +1192,87 @@ class Partie {
       haut = Math.max(haut, somme); // jamais en arrière : la recherche a besoin d'une suite qui monte
       m[i] = haut;
     }
-    this.trace = { de: g, metres: m };
+    // pas : la durée entre deux images. Un dixième de seconde pour le fantôme ; à peine plus ou moins pour un rival.
+    this.trace = { de: g, metres: m, pas: g.pas || DT * 6 };
   }
 
-  /** Les mètres parcourus par le fantôme à l'instant t de sa course. */
+  /** Les mètres parcourus par le fantôme (ou le rival) à l'instant t de sa course. */
   metresFantome(t) {
-    const m = this.trace.metres, k = t / (DT * 6) - 1;
+    const m = this.trace.metres, k = t / this.trace.pas - 1;
     if (k <= 0) return m[0] * clamp01(k + 1);
     const i = Math.min(m.length - 2, Math.floor(k));
     return m[i] + (m[i + 1] - m[i]) * clamp01(k - i);
   }
 
-  /** L'écart avec le fantôme, en secondes : négatif quand on est devant lui. Rien tant qu'il n'y a pas de record. */
+  /** L'écart avec le fantôme ou le rival, en secondes : négatif quand on est devant lui. Rien tant qu'il n'y a personne à suivre. */
   ecartFantome() {
     if (!this.trace || this.temps < 1) return null;
     const m = this.trace.metres, n = m.length, ici = this.progres;
     if (ici <= m[0] || ici >= m[n - 1]) return null;
     let a = 0, b = n - 1;
     while (b - a > 1) { const c = (a + b) >> 1; if (m[c] <= ici) a = c; else b = c; }
-    const tFantome = (a + 1 + (ici - m[a]) / Math.max(1e-4, m[b] - m[a])) * DT * 6;
+    const tFantome = (a + 1 + (ici - m[a]) / Math.max(1e-4, m[b] - m[a])) * this.trace.pas;
     return this.temps - tFantome;
   }
 
+  /** Pose le fantôme du record, ou le rival du duel, là où il était à cet instant de sa course. */
   fantome() {
-    const f = this.rendu.fantome;
-    if (!f) return;
-    const g = this.fantomeRecord;
-    const visible = !this.demo && this.etat === 'course' && g && g.images && g.images.length > 2 && this.temps < g.temps;
-    f.visible = !!visible;
+    const f = this.rendu.fantome, rv = this.rendu.rival;
+    if (!f || !rv) return;
+    const g = this.suivi, enDuel = !!this.rival;
+    const pret = !this.demo && g && g.images && g.images.length > 2;
+    if (enDuel && pret && this.etat === 'course' && !this.rivalArrive && this.temps >= g.temps) {
+      this.rivalArrive = true;
+      this.dire(this.rival.nom + ' a fini. Termine ta course !', 'blanc', 1.8, 'moyen');
+    }
+    // Le fantôme n'existe que pendant la course ; le rival, lui, attend déjà sur la ligne pendant le décompte.
+    const visible = pret && this.temps < g.temps && (this.etat === 'course' || (enDuel && this.etat === 'decompte'));
+    f.visible = !!visible && !enDuel;
+    rv.visible = !!visible && enDuel;
     if (!visible) return;
-    const k = this.temps / (DT * 6) - 1;
+    const k = this.temps / (g.pas || DT * 6) - 1;
     const i = clamp(Math.floor(k), 0, g.images.length - 2), t = clamp01(k - i);
     const A = g.images[i], B = g.images[i + 1];
-    poser(f, A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t, A[3] + deltaAngle(A[3], B[3]) * t, A[4] + (B[4] - A[4]) * t, A[5] + deltaAngle(A[5], B[5]) * t);
-    this.rendu.matFantome.uniforms.uBendAmp.value = 0.06;
-    this.rendu.matFantome.uniforms.uBendPhase.value = this.horloge * 8;
+    let x = A[0] + (B[0] - A[0]) * t, z = A[2] + (B[2] - A[2]) * t;
+    const y = A[1] + (B[1] - A[1]) * t, cap = A[3] + deltaAngle(A[3], B[3]) * t, pente = A[4] + (B[4] - A[4]) * t, roulis = A[5] + deltaAngle(A[5], B[5]) * t;
+    if (!enDuel) {
+      poser(f, x, y, z, cap, pente, roulis);
+      this.rendu.matFantome.uniforms.uBendAmp.value = 0.06;
+      this.rendu.matFantome.uniforms.uBendPhase.value = this.horloge * 8;
+      return;
+    }
+    // Sur la ligne, le rival se range à côté de Nao ; il rejoint sa vraie trajectoire dans les premières secondes.
+    const u = invLerp(2, 8, this.temps), cote = 1.5 * (1 - u * u * (3 - 2 * u));
+    x += Math.cos(cap * DEG) * cote; z += Math.sin(cap * DEG) * cote;
+    poser(rv, x, y, z, cap, pente, roulis);
+    const mat = this.rendu.matRival.uniforms, h = this.horloge;
+    mat.uBendAmp.value = this.etat === 'decompte' ? 0.03 : 0.07;
+    mat.uBendPhase.value = h * 8 + 1.7;
+    mat.uPaupiere.value.x = clamp01(1 - Math.abs((h % 3.7) - 0.09) / 0.09); // il cligne des yeux, lui aussi
+    // Il s'efface quand il frôle la caméra ou traverse Nao : il ne bouche jamais la vue.
+    const cam = this.rendu.camera.position, p = this.moteur.pos;
+    const dCam = Math.hypot(x - cam.x, y - cam.y, z - cam.z), dNao = Math.hypot(x - p.x, y - p.y, z - p.z);
+    this.rendu.opaciteRival(Math.min(clamp01((dCam - 0.9) / 1.6), 0.35 + 0.65 * clamp01((dNao - 0.5) / 0.9)));
+    this.rivalPos = this.rivalPos || { x: 0, y: 0, z: 0, d: 0 };
+    this.rivalPos.x = x; this.rivalPos.y = y; this.rivalPos.z = z; this.rivalPos.d = dCam;
+  }
+
+  /** Le nom du rival, posé au-dessus de lui à l'écran : on le reconnaît de loin, il s'efface de près et au-delà de 60 m. */
+  etiquetteRival() {
+    if (!el.nomRival) return;
+    const rv = this.rendu.rival, montre = !!(rv && rv.visible && this.rival && this.rivalPos);
+    let op = 0;
+    if (montre) {
+      const cam = this.rendu.camera, v = this._v || (this._v = cam.position.clone());
+      cam.updateMatrixWorld();
+      v.set(this.rivalPos.x, this.rivalPos.y + 0.85, this.rivalPos.z).project(cam);
+      if (v.z > -1 && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1) {
+        op = clamp01((this.rivalPos.d - 1.6) / 1.4) * clamp01((60 - this.rivalPos.d) / 20);
+        el.nomRival.style.transform = 'translate(' + ((v.x * 0.5 + 0.5) * el.hud.clientWidth).toFixed(1) + 'px,' + ((0.5 - v.y * 0.5) * el.hud.clientHeight).toFixed(1) + 'px) translate(-50%, -100%)';
+      }
+    }
+    if (el.nomRival.hidden !== !(op > 0)) el.nomRival.hidden = !(op > 0);
+    if (op > 0) el.nomRival.style.opacity = op.toFixed(2);
   }
 
   /** Caméra de poursuite : derrière et un peu au-dessus, elle s'éloigne et s'ouvre avec la vitesse. */
@@ -1241,7 +1382,7 @@ class Partie {
     this.ecrire(el.tour, 'TOUR ' + this.tour + '/' + TOURS);
     this.ecrire(el.record, 'Record  ' + formatTemps(this.record));
     const visee = MEDAILLES[medailles(this.record)];
-    this.ecrire(el.objectif, visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
+    this.ecrire(el.objectif, this.rival ? 'Duel  ' + this.rival.nom + ' ' + formatTemps(this.suivi.temps) : visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
     if (el.defiSuivi && t >= this.defiProchain) {
       this.defiProchain = t + 0.25;
       const suivi = this.ecole ? { texte: '', etat: '' } : this.defis.suivre(this.chiffres(), medailles(this.record));
@@ -1316,7 +1457,7 @@ class Partie {
       this.cache.barre = cle;
       for (let i = 0; i < TOURS; i++) el.barreTours.children[i].firstChild.style.transform = 'scaleX(' + clamp01(fait - i).toFixed(3) + ')';
     }
-    const suivi = enCourse && this.trace && this.temps < this.fantomeRecord.temps;
+    const suivi = enCourse && this.trace && this.suivi && this.temps < this.suivi.temps;
     if (el.barreFantome.hidden !== !suivi) el.barreFantome.hidden = !suivi;
     if (suivi) el.barreFantome.style.left = (clamp01(this.metresFantome(this.temps) / (L * TOURS)) * 100).toFixed(2) + '%';
     // L'écart est rafraîchi cinq fois par seconde : assez pour le suivre, pas assez pour qu'il clignote.

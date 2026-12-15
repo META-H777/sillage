@@ -243,6 +243,25 @@
   #defi-prime b { display: inline-flex; align-items: center; gap: 5px; font-size: 1.5em; color: var(--or); font-variant-numeric: tabular-nums; }
   #defi-serie, #defi-etat { font-size: clamp(12px, 2.8vmin, 15px) !important; opacity: 0.85; }
   #defi[data-fait="1"] #defi-nom::after { content: "  ✓"; color: var(--or); }
+  /* Duels : le bouton de la carte de course, la liste des rivaux, le nom du rival en course. */
+  .pastille { flex: none; width: 0.95em; aspect-ratio: 1; border-radius: 50%; background: var(--robe, var(--lagon)); border: 2px solid var(--ecume); box-shadow: 0 0 8px var(--robe, transparent); }
+  #ouvrir-rivaux { display: flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; }
+  #rivaux .carte { width: min(520px, 100%); }
+  #rivaux-liste { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(6px, 1.6vmin, 10px); }
+  @media (max-aspect-ratio: 6/5) { #rivaux-liste { grid-template-columns: 1fr; } }
+  .rival { display: grid; grid-template: "p nom etat" auto "p temps etat" auto / auto 1fr auto; align-items: center; column-gap: 10px; padding: clamp(6px, 1.6vmin, 10px) 12px; text-align: left; color: var(--ecume);
+    font: 600 clamp(13px, 3vmin, 16px) var(--police); background: rgba(242, 252, 255, 0.08); border: 2px solid rgba(242, 252, 255, 0.22); border-radius: 16px; cursor: pointer; }
+  .rival .pastille { grid-area: p; width: 1.5em; }
+  .rival b { grid-area: nom; font-size: 1.15em; line-height: 1.1; }
+  .rival span { grid-area: temps; font-weight: 500; opacity: 0.85; font-variant-numeric: tabular-nums; }
+  .rival em { grid-area: etat; font-style: normal; font-weight: 700; color: var(--or); display: inline-flex; align-items: center; gap: 4px; }
+  .rival[aria-checked="true"] { border-color: var(--or); background: rgba(255, 209, 102, 0.16); }
+  .rival:disabled { opacity: 0.5; cursor: default; }
+  .rival:disabled em { color: var(--ecume); font-weight: 500; font-size: 0.85em; }
+  .rival:focus-visible { outline: 3px solid var(--or); outline-offset: 2px; }
+  #rival-texte { font-size: clamp(12px, 2.9vmin, 16px) !important; min-height: 2.8em; }
+  #nom-rival { position: absolute; left: 0; top: 0; padding: 2px 9px; font: 700 clamp(11px, 2.6vmin, 15px) var(--police); color: var(--encre); background: var(--robe, var(--ecume)); border: 2px solid var(--ecume); border-radius: 999px; white-space: nowrap; pointer-events: none; will-change: transform, opacity; }
+  #hud[data-fin="1"] #nom-rival { display: none; }
   .voile p { margin: 0; font-size: clamp(14px, 3.2vmin, 18px); font-weight: 500; line-height: 1.4; }
   .voile .petit { width: 100%; }
   .voile .gros { align-self: stretch; }
@@ -305,6 +324,7 @@
     </div>
   </div>
   <div id="lecon" hidden><div id="lecon-etape"></div><div id="lecon-texte"></div><div id="lecon-pas"></div></div>
+  <div id="nom-rival" aria-hidden="true" hidden></div>
   <div id="message" class="message grand blanc"></div>
   <div id="souffle" data-etat="plein"><div id="souffle-titre">SOUFFLE</div><div class="barre"><div id="jauge"></div></div></div>
   <div id="rythme" data-actif="0"><div class="cible"><span id="etiquette">TOUCHE</span></div><div id="pulsation" data-juste="loin"></div></div>
@@ -353,6 +373,7 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
     <p id="palmares">Aucun record pour l'instant</p>
     <p id="lagon-objectif"></p>
     <button class="gros" id="jouer" type="button">Jouer</button>
+    <button class="petit" id="ouvrir-rivaux" type="button"><i class="pastille" aria-hidden="true"></i><span id="rivaux-resume">Duel</span></button>
   </div>
 </section>
 
@@ -403,6 +424,17 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
     <p id="defi-etat"></p>
     <button class="gros" id="defi-jouer" type="button">Relever le défi</button>
     <button class="lien" id="defi-fermer" type="button">Fermer</button>
+  </div>
+</section>
+
+<section id="rivaux" class="ecran voile" hidden>
+  <div class="carte verre">
+    <div class="etiquette">Duels · Récif du Couchant</div>
+    <h2>Les rivaux du récif</h2>
+    <div id="rivaux-liste" role="radiogroup" aria-label="Choisis ton rival"></div>
+    <p id="rival-texte"></p>
+    <button class="gros" id="rival-defier" type="button">Défier</button>
+    <button class="lien" id="rivaux-fermer" type="button">Fermer</button>
   </div>
 </section>
 
