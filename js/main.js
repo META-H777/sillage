@@ -160,7 +160,8 @@ class Partie {
     this.requin = new Predateur(this.piste);
     this.requinAvant = null; this.danger = 0; this.secousse = 0;
     this.requinsVus = Number(memoire(CLE_REQUIN)) || 0; // les trois premières fois, l'alerte dit quoi faire
-    this.sons = new Sons({ muet: MUET, sourd: SOURD, lire: () => memoire(CLE_SON), ecrire: (v) => memoire(CLE_SON, v) });
+    this.sons = new Sons({ muet: MUET, sourd: SOURD, lire: () => memoire(CLE_SON), ecrire: (v) => memoire(CLE_SON, v), theme: './musique/menu.mp3' });
+    document.addEventListener('pointerdown', () => this.sons.geste(), { passive: true }); // le thème du menu ne peut démarrer que sous le doigt
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
     this.ecran = 'titre';        // titre, lagon, garage, jeu
     this.etat = 'decompte';      // decompte, course, arrivee

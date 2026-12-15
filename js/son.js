@@ -1,4 +1,6 @@
-// SILLAGE - le son. Tout est joué en direct par le navigateur : aucun fichier audio.
+// SILLAGE - le son. La course et les bruitages sont joués en direct par le navigateur, sans aucun fichier audio.
+// Seul le thème du menu est un morceau enregistré (musique/menu.mp3) : s'il manque ou ne peut pas être lu, le menu
+// retrouve sa musique jouée en direct, et rien d'autre ne change.
 // La musique est une partition adaptative en ré majeur à 100 battements par minute, soit exactement le rythme de nage
 // (un battement toutes les 0,6 s) : le pied de la musique tombe là où le joueur doit battre. Elle se construit par couches
 // qui entrent avec l'intensité de la course (chaîne de battements parfaits, vitesse, dernier tour) :
@@ -46,13 +48,17 @@ function deuxCransSous(midi) { let n = midi, crans = 0; while (crans < 2) { n--;
 // Les bruits de fond, tenus bas : ils donnent le lieu, ils ne doivent jamais passer devant la musique.
 const EAU = 0.045;        // le grondement de l'eau (il était à 0,10 : −7 dB)
 const SOUFFLE_NAGE = 0.12; // le souffle de chaque battement (il était à 0,20 : −4,5 dB)
+// Le thème du menu est enregistré fort (−13,6 LUFS) : on le ramène 3 dB sous la musique de course, qui doit rester le sommet.
+const THEME = 0.55;
 
 export class Sons {
   /** muet : aucun son (essais automatiques) ; sourd : tout le son tourne mais rien ne sort (essais du son lui-même) ;
       lire / ecrire : le réglage gardé sur l'appareil ;
-      ctx : un contexte audio déjà prêt (pour mesurer la musique hors du temps réel). */
-  constructor({ muet = false, sourd = false, lire = () => null, ecrire = () => {}, ctx = null } = {}) {
+      ctx : un contexte audio déjà prêt (pour mesurer la musique hors du temps réel) ;
+      theme : l'adresse du morceau du menu, s'il y en a un. */
+  constructor({ muet = false, sourd = false, lire = () => null, ecrire = () => {}, ctx = null, theme = '' } = {}) {
     this.ecrire = ecrire; this.sourd = sourd;
+    this.adresseTheme = ctx ? '' : theme; this.theme = null; this.themeJoue = false; this.themeEnAttente = false; this.themeRefuse = false; this.themeRepos = 0;
     this.voulu = !muet && lire() !== '0';
     this.actif = false; this.ctx = null; this.tic = null;
     this.mode = 'menu'; this.I = 0; this.chaine = 0; this.dernierTour = false; this.sourdJusqua = 0;
@@ -70,18 +76,25 @@ export class Sons {
     this.ctx.resume().catch(() => {});
     this.actif = true;
     this.sortie.gain.setTargetAtTime(1, this.ctx.currentTime, 0.08);
+    this.geste();
     return true;
+  }
+  /** À chaque doigt posé : un navigateur ne laisse démarrer un morceau enregistré que pendant un geste du joueur. */
+  geste() {
+    if (!this.actif || !this.theme) return;
+    this.themeRefuse = false;
+    if (this.mode === 'menu' && this.theme.paused && !this.themeEnAttente) this.lancerTheme();
   }
   basculer() {
     this.voulu = !this.voulu;
     this.ecrire(this.voulu ? '1' : '0');
     if (this.voulu) this.demarrer();
-    else if (this.ctx) { this.actif = false; this.sortie.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); }
+    else if (this.ctx) { this.actif = false; this.sortie.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); if (this.theme) this.theme.pause(); }
     return this.voulu;
   }
   veille(cachee) {
     if (!this.ctx) return;
-    if (cachee) this.ctx.suspend().catch(() => {}); else if (this.actif) this.ctx.resume().catch(() => {});
+    if (cachee) { this.ctx.suspend().catch(() => {}); if (this.theme) this.theme.pause(); } else if (this.actif) this.ctx.resume().catch(() => {});
   }
 
   // ------------------------------------------------------------------ la table de mixage
@@ -127,8 +140,8 @@ export class Sons {
     const avance = c.createDelay(0.1), grotte = c.createConvolver(), voile = this.filtre('lowpass', 6800, 0.5);
     avance.delayTime.value = 0.024;
     grotte.buffer = this.reponse(4.2);
-    this.retour = this.gain(0.85);
-    this.salle.connect(avance); avance.connect(grotte); grotte.connect(voile); voile.connect(this.retour); this.retour.connect(this.clarte);
+    this.retour = this.gain(0.94); // elle revient dans la musique : quand le thème du menu joue, tout se tait ensemble
+    this.salle.connect(avance); avance.connect(grotte); grotte.connect(voile); voile.connect(this.retour); this.retour.connect(this.musique);
     const versSalle = this.gain(0.16);
     this.effets.connect(versSalle); versSalle.connect(this.salle);
 
@@ -207,6 +220,46 @@ export class Sons {
     fm.connect(tremble); tremble.connect(this.tension); this.tension.connect(this.sortie);
 
     this.tPas = c.currentTime + 0.1; this.pas = 0;
+    if (this.adresseTheme) this.monterTheme();
+  }
+
+  // ------------------------------------------------------------------ le thème du menu
+  /** Le morceau est lu au fil de l'eau par le navigateur (il ne pèse rien en mémoire) et passe par la même sortie que
+      le reste : le bouton du son, la compression et le limiteur s'y appliquent. Il tourne en boucle : sa fin s'éteint,
+      son début entre doucement. */
+  monterTheme() {
+    try {
+      const el = new Audio();
+      el.crossOrigin = 'anonymous'; el.loop = true; el.preload = 'auto';
+      el.addEventListener('error', () => { this.theme = null; this.themeJoue = false; if (this.themeNiveau) this.themeNiveau.gain.value = 0; }); // absent ou illisible : le menu garde sa musique en direct
+      el.src = this.adresseTheme;
+      this.themeNiveau = this.gain(0);
+      this.ctx.createMediaElementSource(el).connect(this.themeNiveau); this.themeNiveau.connect(this.sortie);
+      this.theme = el;
+    } catch (_) { this.theme = null; }
+  }
+  lancerTheme() {
+    const el = this.theme;
+    if (!el || !this.actif) return;
+    this.themeEnAttente = true;
+    let p = null;
+    try { p = el.play(); } catch (_) { /* refusé */ }
+    if (p && p.then) p.then(() => { this.themeEnAttente = false; }, () => { this.themeEnAttente = false; this.themeRefuse = true; }); // refusé hors d'un geste : on réessaiera au prochain doigt posé
+    else this.themeEnAttente = false;
+  }
+  /** Au menu le thème joue ; dès le décompte il s'efface en une seconde et s'arrête, puis reprend où il en était au retour. */
+  suivreTheme(mode, dt) {
+    const el = this.theme;
+    if (!el) { this.themeJoue = false; return; }
+    if (mode === 'menu') {
+      this.themeRepos = 0;
+      if (el.paused && !this.themeEnAttente && !this.themeRefuse) this.lancerTheme();
+    } else if (!el.paused) {
+      this.themeRepos += dt;
+      if (this.themeRepos > 1.6) el.pause();
+    }
+    this.themeJoue = mode === 'menu' && !el.paused && el.readyState >= 3;
+    this.vers(this.themeNiveau.gain, this.themeJoue ? THEME : 0, this.themeJoue ? 0.5 : 0.3);
   }
 
   /** La réponse de la salle, une grotte sous-marine : quelques échos nets tout de suite (les parois proches), puis une
@@ -232,6 +285,7 @@ export class Sons {
   etat(e, dt) {
     if (!this.actif) return;
     this.mode = e.mode; this.dernierTour = !!e.dernierTour; this.galerie = !!e.galerie;
+    this.suivreTheme(e.mode, dt);
     const cible = e.mode === 'course' ? clamp01(0.22 + 0.5 * (e.chaine || 0) / 8 + 0.28 * clamp01(((e.vitesse || 0) - 10) / 10) + (e.dernierTour ? 0.12 : 0))
       : e.mode === 'arrivee' ? 0.35 : e.mode === 'menu' ? 0.25 : 0;
     // L'intensité monte vite (une seconde) et retombe lentement : la musique ne s'effondre pas au premier faux pas.
@@ -239,13 +293,14 @@ export class Sons {
     const I = this.I, sourd = this.ctx.currentTime < this.sourdJusqua, menace = clamp01(e.requin || 0);
     this.vers(this.nappeFiltre.frequency, lerp(520, 2600, I) * (e.galerie ? 0.75 : 1), 0.3);
     this.vers(this.clarte.frequency, e.mode === 'pause' ? 480 : sourd ? 360 : e.air ? 17000 : e.mode === 'menu' ? 3400 : lerp(2800, 11000, I), e.air || sourd ? 0.04 : 0.2);
-    this.vers(this.eau.gain, e.air ? EAU * 0.15 : EAU, 0.1);
+    this.vers(this.eau.gain, e.air ? EAU * 0.15 : this.themeJoue ? EAU * 0.5 : EAU, 0.1);
     this.vers(this.subNiveau.gain, e.mode === 'course' ? 0.026 + 0.03 * I : e.mode === 'menu' ? 0.02 : e.mode === 'arrivee' ? 0.03 : 0, 0.5);
     this.vers(this.vent.gain, e.air ? 0.05 : 0, e.air ? 0.05 : 0.12);
     this.vers(this.scintille.gain, e.galerie ? 0.03 : 0.014 * clamp01((I - 0.55) / 0.45), 0.6);
     this.vers(this.tension.gain, 0.15 * menace, 0.25);
     this.vers(this.pouls.frequency, 4 + 6 * menace, 0.3);
-    this.vers(this.musique.gain, e.mode === 'pause' ? 0.45 : 0.9 - 0.22 * menace, 0.3);
+    // Quand le thème du menu joue, la musique en direct se tait tout entière (nappe, écho et salle compris).
+    this.vers(this.musique.gain, this.themeJoue ? 0 : e.mode === 'pause' ? 0.45 : 0.9 - 0.22 * menace, 0.3);
   }
 
   /** Ancien nom, gardé pour le jeu : la chaîne de battements parfaits. */
@@ -309,7 +364,7 @@ export class Sons {
       this.voixHaute.frequency.setTargetAtTime(hz(A.nappe[3] + 12), t, 0.3);
       this.sub.frequency.setTargetAtTime(hz(A.basse), t, 0.06);
     }
-    if (mode === 'pause' || mode === 'decompte') return;
+    if (mode === 'pause' || mode === 'decompte' || (mode === 'menu' && this.themeJoue)) return;
     // Le chant lointain : au calme toutes les dix secondes, en course une fois par tour à peu près, et plus discret.
     if (dansAccord === 8 && (mode === 'course' ? rang % 4 === 1 : rang % 2 === 1)) {
       const monte = rang % 4 === 1;
@@ -367,7 +422,7 @@ export class Sons {
   /** Sous chaque coup de pied, la nappe, la note du fond et la salle s'effacent un instant puis reviennent : le coup passe
       net, et tout le mixage respire avec le rythme. */
   pomper(t) {
-    for (const [g, creux, plein] of [[this.nappe.gain, 0.58, 1], [this.subPompe.gain, 0.2, 1], [this.retour.gain, 0.6, 0.85]]) {
+    for (const [g, creux, plein] of [[this.nappe.gain, 0.58, 1], [this.subPompe.gain, 0.2, 1], [this.retour.gain, 0.66, 0.94]]) {
       g.setTargetAtTime(creux, t, 0.005); g.setTargetAtTime(plein, t + 0.04, 0.1);
     }
   }
