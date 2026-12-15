@@ -1,6 +1,6 @@
 // SILLAGE - la partie : boucle de jeu, course, caméra, affichage des infos, sons.
 import { Moteur, commandesVides, clamp, clamp01, lerp, invLerp, deltaAngle, DEG } from './nage.js';
-import { Piste, MONDE, hauteur, distance } from './recif.js';
+import { Piste, MONDE, hauteur, distance, veineA, veines, distGalerie, ELAN_ANNEAU, ELAN_PERLE } from './recif.js';
 import { Pilote } from './pilote.js';
 import { Rendu, poser } from './rendu.js';
 import { Commandes } from './commandes.js';
@@ -186,6 +186,10 @@ class Sons {
   plouf() { this.souffle(0.5, 0.35, 1800); }
   bip(haut) { this.note(haut ? 880 : 440, haut ? 0.5 : 0.16, 0.12, 'triangle'); }
   choc() { this.note(110, 0.25, 0.16, 'sawtooth', -60); }
+  // Une perle : un tintement clair, plus haut à chaque perle prise dans le même tour. Une veine : un souffle qui s'ouvre.
+  perle(rang) { const f = 880 * Math.pow(1.122, Math.min(9, rang)); this.note(f, 0.16, 0.09, 'triangle'); this.note(f * 1.5, 0.28, 0.08, 'sine', 0, 0.06); this.note(f * 2, 0.34, 0.05, 'sine', 0, 0.12); }
+  veine() { this.souffle(0.9, 0.22, 3200); this.note(330, 0.5, 0.05, 'sine', 330); }
+  secret() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.note(f, 0.32, 0.08, 'triangle', 0, i * 0.08)); }
   // Le requin : deux notes graves qui montent quand il arrive, un claquement sourd s'il mord, un souffle qui file si on l'esquive.
   requin() { [82, 87, 82, 87].forEach((f, i) => this.note(f, 0.34, 0.2, 'sawtooth', 0, i * 0.3)); }
   morsure() { this.note(140, 0.32, 0.22, 'sawtooth', -100); this.note(70, 0.4, 0.2, 'square', -30, 0.04); this.souffle(0.35, 0.4, 900); }
@@ -744,6 +748,10 @@ class Partie {
     this.cotes = this.rendu.anneaux.map(() => null);
     this.chaineMax = 0; this.chainePrec = 0; this.anneauxPasses = 0; this.battementPrec = -10;
     this.chocs = 0; this.propres = 0; this.defiVu = ''; this.defiProchain = 0;
+    // Perles, veines et galerie : tout revient, rien n'est encore trouvé.
+    this.perles = 0; this.perlesTour = 0; this.cotesPerles = this.rendu.elans.perles.map(() => null);
+    this.rendu.elans.rendre();
+    this.veine = -1; this.veinesPrises = 0; this.secretTrouve = false;
     // Le requin ne rôde qu'en course : ni dans la promenade des menus, ni à l'école (qui ne le fait jamais avancer).
     this.requin.armer();
     if (this.demo) this.requin.ranger();
@@ -864,6 +872,7 @@ class Partie {
       this.temps = this.tics * DT;
       this.suivreProgres();
       this.suivreAnneaux();
+      if (!this.demo) this.suivreElans();
       if (this.tics % 6 === 0 && !this.demo) this.enregistrement.push([+m.pos.x.toFixed(2), +m.pos.y.toFixed(2), +m.pos.z.toFixed(2), Math.round(m.yaw), Math.round(m.pitch), Math.round(this.visuel.roulis)]);
       return;
     }
@@ -921,6 +930,7 @@ class Partie {
     const faits = Math.floor(this.progres / L);
     if (faits > this.toursFaits) {
       this.toursFaits = faits;
+      this.perlesTour = 0; this.rendu.elans.rendre(); // nouveau tour : les perles reviennent
       const t = this.temps - this.debutTour;
       this.debutTour = this.temps;
       this.tempsTours.push(t);
@@ -944,10 +954,42 @@ class Partie {
         a.pulse = 1;
         this.anneauxPasses++;
         if (this.ecole && this.ecole.etape === 1 && i > 0) this.ecole.fait++; // l'anneau de départ se franchit tout seul : il ne compte pas
-        if (!this.demo) { this.sons.anneau(); vibrer(12); }
+        if (!this.demo) { this.sons.anneau(); vibrer(12); if (!a.depart) this.moteur.elan(ELAN_ANNEAU); }
       }
       this.cotes[i] = axe;
     });
+  }
+
+  /** Perles, veines de courant, galerie secrète : ce qui se mérite hors de la trajectoire (voir js/recif.js). */
+  suivreElans() {
+    const m = this.moteur, p = m.pos, E = this.rendu.elans;
+    E.perles.forEach((a, i) => {
+      const lx = p.x - a.p.x, ly = p.y - a.p.y, lz = p.z - a.p.z;
+      const axe = lx * a.t.x + ly * a.t.y + lz * a.t.z;
+      if (!a.prise && this.cotesPerles[i] !== null && Math.sign(axe) !== Math.sign(this.cotesPerles[i]) && Math.abs(axe) < 3 && lx * lx + ly * ly + lz * lz - axe * axe < a.rayon * a.rayon) {
+        E.prendre(i);
+        m.elan(ELAN_PERLE);
+        this.perles++;
+        this.dire('Perle  +' + ELAN_PERLE + ' m/s', 'or', 0.9, 'moyen');
+        this.sons.perle(this.perlesTour++); vibrer(18);
+      }
+      this.cotesPerles[i] = axe;
+    });
+    // Entrer dans une veine : le souffle, les bulles, et un mot la première fois de la course.
+    const v = veineA(p).veine;
+    if (v >= 0 && v !== this.veine) {
+      this.sons.veine(); vibrer(15);
+      this.rendu.gerbe(p.x, p.y, p.z, 16, 2.6, 0);
+      // Dans la galerie, « Passage secret ! » dit déjà tout : la veine se tait.
+      if (!veines()[v].secrete && this.veinesPrises++ === 0) this.dire('Veine de courant !', 'lagon', 1.0, 'moyen');
+    }
+    this.veine = v;
+    // La galerie : on la découvre en y entrant pour de bon, derrière la paroi.
+    if (!this.secretTrouve && p.z < -27 && p.y < -3 && distGalerie(p.x, p.z) < 3) {
+      this.secretTrouve = true;
+      this.dire('Passage secret !', 'or', 1.6, 'moyen');
+      this.sons.secret(); vibrer([20, 40, 20]);
+    }
   }
 
   finir() {
@@ -964,7 +1006,7 @@ class Partie {
     const gagnees = medailles(this.temps), total = medailles(this.record);
     // Coquillages : un par anneau, une prime d'arrivée, une de record, et chaque médaille payée une fois.
     this.garage.medailles = total;
-    const gain = this.auto ? null : gainsCourse({ anneaux: this.anneauxPasses, nouveauRecord: this.nouveauRecord, medaillesAvant: avant, medaillesApres: total });
+    const gain = this.auto ? null : gainsCourse({ anneaux: this.anneauxPasses, perles: this.perles, nouveauRecord: this.nouveauRecord, medaillesAvant: avant, medaillesApres: total });
     // Le défi du jour : payé une fois, le jour où il est réussi dans une course finie.
     const defi = this.auto ? null : this.defis.finir(this.chiffres(), avant);
     if (gain && defi && defi.prime > 0) { gain.total += defi.prime; gain.lignes.push(['Défi', defi.prime]); }
@@ -981,7 +1023,7 @@ class Partie {
         if (primes.length) detail.push((primes.length > 1 ? 'Médailles ' : 'Médaille ') + primes.reduce((t, l) => t + l[1], 0));
         // Quand tout tombe d'un coup (défi, duel, médailles), les gains de la course elle-même se regroupent : la ligne tient sur l'écran.
         if (detail.length > 4) {
-          const course = gain.lignes.filter((l) => ['Anneaux', 'Arrivée', 'Record'].includes(l[0]));
+          const course = gain.lignes.filter((l) => ['Anneaux', 'Perles', 'Arrivée', 'Record'].includes(l[0]));
           const reste = detail.filter((d) => !course.some((l) => d === l[0] + ' ' + l[1]));
           detail.length = 0;
           detail.push('Course ' + course.reduce((t, l) => t + l[1], 0), ...reste);
@@ -1370,7 +1412,8 @@ class Partie {
     c.dist += ((m.airborne ? DISTANCE_AIR : DISTANCE + 0.9 * c.alerte) - c.dist) * (1 - Math.exp(-4 * dt));
     const roulis = m.airborne ? 0 : clamp(-m.yawRate / 130 * 10, -10, 10);
     c.roll += (roulis - c.roll) * (1 - Math.exp(-5 * dt));
-    c.fov += (lerp(62, 74, invLerp(7, 13, m.vitesseMonde)) - c.fov) * (1 - Math.exp(-3 * dt));
+    // Le champ s'ouvre avec la vitesse, et encore un peu dans une veine : on sent l'élan.
+    c.fov += (lerp(62, 74, invLerp(7, 13, m.vitesseMonde)) + 7 * invLerp(15, 20, m.vitesseMonde) - c.fov) * (1 - Math.exp(-3 * dt));
 
     voulue(d);
     // La caméra reste du même côté de la surface que le dauphin.

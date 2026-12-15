@@ -2,7 +2,7 @@
 // Aucun affichage ici : seulement le catalogue, la bourse de coquillages et les règles. Tout se règle dans ce fichier.
 
 /** Coquillages gagnés en course. Les médailles ne paient qu'une fois chacune. */
-export const GAINS = { anneau: 1, arrivee: 20, record: 15, medailles: [50, 100, 200] };
+export const GAINS = { anneau: 1, perle: 2, arrivee: 20, record: 15, medailles: [50, 100, 200] };
 
 // Couleurs en valeurs d'écran (0 à 1). « lueur » fait briller la flamme, « motif » : 0 uni, 1 points lumineux, 2 rayures.
 export const ROBES = [
@@ -31,8 +31,8 @@ const RAYONS = { robe: ROBES, sillage: SILLAGES };
 export const trouver = (rayon, id) => RAYONS[rayon].find((a) => a.id === id) || RAYONS[rayon][0];
 
 /** Ce qu'une course finie rapporte. Renvoie le total et le détail, ligne par ligne. */
-export function gainsCourse({ anneaux, nouveauRecord, medaillesAvant, medaillesApres }) {
-  const lignes = [['Anneaux', anneaux * GAINS.anneau], ['Arrivée', GAINS.arrivee]];
+export function gainsCourse({ anneaux, perles = 0, nouveauRecord, medaillesAvant, medaillesApres }) {
+  const lignes = [['Anneaux', anneaux * GAINS.anneau], ['Perles', perles * GAINS.perle], ['Arrivée', GAINS.arrivee]];
   if (nouveauRecord) lignes.push(['Record', GAINS.record]);
   for (let i = medaillesAvant; i < medaillesApres; i++) lignes.push([['Bronze', 'Argent', 'Or'][i], GAINS.medailles[i]]);
   return { total: lignes.reduce((s, l) => s + l[1], 0), lignes: lignes.filter((l) => l[1] > 0) };

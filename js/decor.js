@@ -2,7 +2,7 @@
 // Les formes sont lisses et rondes (voir beaute.js) ; seuls les brins d'herbe, galets et étoiles restent en facettes.
 // Aucune dépendance à three.js ici : ce fichier produit des tableaux de sommets, que rendu.js transforme en maillages.
 import { clamp01, smoothstep } from './nage.js';
-import { hauteur, distPiste, dansOvale, distRaccourci, ARCHES, bruit, R, L, RACCOURCI_X } from './recif.js';
+import { hauteur, hauteurAvant, distPiste, dansOvale, distRaccourci, distGalerie, GALERIE, ARCHES, bruit, R, L, RACCOURCI_X } from './recif.js';
 import { Maillage, rocherMoussu, tubesLisses, domeLisse, doigtsLisses, varech } from './beaute.js';
 
 
@@ -162,9 +162,12 @@ function couleurFond(x, z, h, pente) {
     let roche = mix(ROCHE, RECIF_CLAIR, smoothstep(-6.5, -1.0, h) * (0.55 + n * 0.6));
     // Mousse sur les replats de roche, comme sur les blocs.
     roche = mix(roche, [0.30, 0.50, 0.16], clamp01(1.15 - pente * 1.1) * smoothstep(0.35, 0.7, fin) * 0.85);
-    sable = Math.max(sable, distRaccourci(x, z) < 2.6 && h < -7 ? 0.8 : 0);
+    sable = Math.max(sable, (distRaccourci(x, z) < 2.6 && h < -7) || (distGalerie(x, z) < 2.6 && h < -7.5) ? 0.8 : 0);
     c = mix(roche, mix(SABLE, [0.96, 0.87, 0.64], n), sable);
     if (!dansOvale(x, z) && d > 20) c = mix(c, [0.16, 0.22, 0.42], smoothstep(20, 40, d));
+    // La galerie secrète est une faille de nuit : roche d'encre, sable bleu. Ce sont ses lucioles qui l'éclairent.
+    const dg = distGalerie(x, z);
+    if (dg < 7.5) c = mix(c, mix([0.05, 0.05, 0.17], [0.17, 0.20, 0.40], sable), (1 - smoothstep(3.6, 7.5, dg)) * smoothstep(4.5, 9, d) * 0.94);
   }
   return { c: ton(c, 0.93 + fin * 0.14), sable };
 }
@@ -214,6 +217,8 @@ function bosse(u, centre, largeur) {
 /** Compose le décor de tout le circuit comme sur la planche de référence : la piste de sable reste nue,
     les coraux bas la bordent, puis viennent les blocs moussus, et le varech ferme le cadre.
     Le tour traverse trois ambiances : forêt de varech (départ et ligne sud), jardin de coraux, chaos de roches. */
+const CORBEILLE = { solide: new Constructeur(), souple: new Constructeur(), lisse: new Maillage(), lames: new Maillage() };
+
 function recifLisse(piste, rng, secteurs) {
   const Lp = piste.longueur;
   const poses = [];
@@ -225,11 +230,13 @@ function recifLisse(piste, rng, secteurs) {
       const d = (dmin + rng() * (dmax - dmin)) * (rng() < 0.5 ? -1 : 1);
       const x = p.x - t.z / tl * d, z = p.z + t.x / tl * d;
       if (distPiste(x, z) < dmin - 0.3 || distRaccourci(x, z) < 5.5) continue;
-      const y = hauteur(x, z);
+      // La galerie secrète est venue après : on décide d'après le relief d'avant (le reste du récif ne bouge pas d'un caillou),
+      // et ce qui tomberait dans son canyon part à la corbeille.
+      const y = hauteurAvant(x, z);
       if (y > -1.6) continue;
       const r = rayon();
       if (!libre(x, z, r * 0.8)) continue;
-      const sec = secteurs[Math.min(SECTEURS - 1, Math.floor(s / Lp * SECTEURS))];
+      const sec = distGalerie(x, z) < 4.8 + r ? CORBEILLE : secteurs[Math.min(SECTEURS - 1, Math.floor(s / Lp * SECTEURS))];
       if (pose(sec, x, y, z, r, s / Lp) !== false) poses.push({ x, z, r: r * 0.8 });
     }
   };
@@ -258,9 +265,9 @@ export function construireDecor(piste) {
     const x = (rng() * 2 - 1) * (L / 2 + R + 13), z = (rng() * 2 - 1) * (R + 13);
     const d = distPiste(x, z);
     if (d > 12.8) continue;
+    if (hauteurAvant(x, z) > -0.9) continue;
     const y = hauteur(x, z);
-    if (y > -0.9) continue;
-    const sec = secteurDe(x, Math.min(y, -4), z);
+    const sec = secteurDe(x, Math.min(hauteurAvant(x, z), -4), z);
     const r = rng();
     if (distRaccourci(x, z) < 5.5) {
       if (distRaccourci(x, z) > 1.6 && r < 0.5) herbe(sec.souple, x, y, z, 0.8 + rng() * 0.6, rng);
@@ -277,9 +284,22 @@ export function construireDecor(piste) {
   // Quelques blocs sur la crête, visibles pendant les sauts.
   for (let i = 0; i < 70; i++) {
     const x = (rng() * 2 - 1) * (L / 2 + R + 16), z = (rng() * 2 - 1) * (R + 16);
-    const y = hauteur(x, z);
+    const y = hauteurAvant(x, z);
     if (y < 0.2 || Math.abs(x - RACCOURCI_X) < 6) continue;
-    rocherMoussu(secteurDe(x, -4, z).lisse, x, y - 0.3, z, 1 + rng() * 2.0, rng);
+    rocherMoussu((distGalerie(x, z) < 7.5 ? CORBEILLE : secteurDe(x, -4, z)).lisse, x, y - 0.3, z, 1 + rng() * 2.0, rng);
+  }
+
+  // Les deux bouches de la galerie se cachent derrière un rideau de varech (tiré d'un autre hasard, pour ne rien déranger).
+  const rideau = alea(97);
+  for (const [a, b] of [[GALERIE[0], GALERIE[1]], [GALERIE[3], GALERIE[2]]]) {
+    const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), ux = dx / l, uz = dz / l;
+    for (let k = 0; k < 20; k++) {
+      const le = 5.0 + (k % 2) * 1.5 + rideau() * 0.6, tr = ((k >> 1) / 9 - 0.5) * 9.4 + (rideau() - 0.5) * 0.5;
+      const x = a[0] + ux * le - uz * tr, z = a[1] + uz * le + ux * tr, y = hauteur(x, z);
+      // Au milieu du rideau, les touffes sont plus rares : on le traverse sans perdre Nao de vue.
+      if (y > -4.5 || (Math.abs(tr) < 1.6 && k % 4 !== 0)) continue;
+      varech(secteurDe(x, -4, z).lames, x, y, z, rideau, -0.5);
+    }
   }
 
   const arches = new Maillage();

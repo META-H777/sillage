@@ -6,6 +6,7 @@ import { COURANT, R, RACCOURCI_X, hauteur, distance, anneaux as listeAnneaux } f
 import { DEG, clamp, clamp01 } from './nage.js';
 import { sculpter, YEUX } from './nao.js';
 import { Vie } from './vie.js';
+import { Elans } from './elans.js';
 
 const peinte = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); // couleur « écran », convertie pour le calcul
 const brute = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
@@ -673,6 +674,8 @@ export class Rendu {
     this.construireCourant();
     this.construirePlancton();
     this.construireParticules();
+    // Veines de courant, perles et lucioles (js/elans.js) : elles puisent dans la réserve de particules.
+    this.elans = new Elans(THREE, scene, U, COMMUN, this.piste, (...a) => this.emettre(...a));
 
     // Ombre de Nao sur le fond : aide à juger la hauteur de nage.
     const ombreTex = toile(64, 64, (g) => {
@@ -1231,6 +1234,7 @@ export class Rendu {
         }
       }
     }
+    if (this.elans) this.elans.maj(dt, cam, this.particules.pts.material.uniforms.uEchelle.value);
     if (this.vie && this.nao) { const e = this.nao.matrix.elements; this.vie.maj(dt, this.temps, _nao.set(e[12], e[13], e[14]), this.camera); }
     this.majParticules(dt);
     this.renderer.info.reset();

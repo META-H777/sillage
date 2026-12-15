@@ -48,6 +48,17 @@ export const distPiste = (x, z) => Math.abs(distSegment(x, z, -L / 2, 0, L / 2, 
 export const dansOvale = (x, z) => distSegment(x, z, -L / 2, 0, L / 2, 0) < R;
 export const distRaccourci = (x, z) => distSegment(x, z, RACCOURCI_X, R - 4, RACCOURCI_X, -R + 4);
 
+// La Galerie des Lucioles : un canyon caché dans la paroi sud, derrière un rideau de varech. On y entre en biais depuis
+// le chenal, on la suit sur 40 m, on en ressort juste avant le dernier virage. Plus longue que la ligne sud (76 m contre 66),
+// mais une veine de courant la parcourt et trois perles y attendent.
+export const GALERIE = [[-33, -21.5], [-20, -34], [20, -34], [33, -21.5]];
+export const GALERIE_FOND = -9.5;
+export function distGalerie(x, z) {
+  let d = Infinity;
+  for (let i = 0; i < GALERIE.length - 1; i++) d = Math.min(d, distSegment(x, z, GALERIE[i][0], GALERIE[i][1], GALERIE[i + 1][0], GALERIE[i + 1][1]));
+  return d;
+}
+
 function ligneCentrale() {
   const plat = [];
   const pas = 1.5;
@@ -130,6 +141,15 @@ export class Piste {
 // ------------------------------------------------------------------ relief
 /** Relief : un chenal ovale creusé dans un récif dont la crête affleure, plus le raccourci. */
 export function hauteurBrute(X, z) {
+  // La galerie se creuse dans le relief d'origine : là où elle ne passe pas, rien ne change.
+  const h = reliefSansGalerie(X, z), dg = distGalerie(X, z);
+  if (dg >= 4.8) return h;
+  const n = bruit(X * 0.23 + 5.1, z * 0.23 + 77.7) - 0.5;
+  return Math.min(h, lerp(GALERIE_FOND + n * 0.5, h, smoothstep(2.2, 4.8, dg)));
+}
+
+/** Le relief tel qu'il était avant la galerie : le décor s'en sert pour rester semé au même endroit. */
+export function reliefSansGalerie(X, z) {
   const x = -X; // la formule d'origine est écrite avec l'est à x positif
   const d = distPiste(x, z);
   const n1 = bruit(x * 0.07 + 31.7, z * 0.07 + 11.3) - 0.5;
@@ -149,6 +169,17 @@ const PAS = 0.5, X0 = -104, Z0 = -66, NX = 417, NZ = 265;
 const grille = new Float32Array(NX * NZ);
 for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) grille[j * NX + i] = hauteurBrute(X0 + i * PAS, Z0 + j * PAS);
 
+/** Le relief d'avant la galerie, lu comme le serait la grille (mêmes points, même interpolation). */
+export function hauteurAvant(x, z) {
+  if (distGalerie(x, z) > 6) return hauteur(x, z);
+  const fx = clamp((x - X0) / PAS, 0, NX - 1.001), fz = clamp((z - Z0) / PAS, 0, NZ - 1.001);
+  const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j;
+  const g = (a, b) => Math.fround(reliefSansGalerie(X0 + a * PAS, Z0 + b * PAS));
+  const a = g(i, j) + (g(i + 1, j) - g(i, j)) * u;
+  const b = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * u;
+  return a + (b - a) * v;
+}
+
 /** Hauteur du fond, lue dans la grille (interpolation bilinéaire). */
 export function hauteur(x, z) {
   const fx = clamp((x - X0) / PAS, 0, NX - 1.001), fz = clamp((z - Z0) / PAS, 0, NZ - 1.001);
@@ -167,6 +198,10 @@ export const ARCHES = [
   { nom: 'Arche du Virage', x: -(L / 2 + R), y: FOND, z: 0, plan: 'x', portee: 11.2, tube: 1.3, graine: 3, haut: [0.66, 0.44, 0.68] },
   { nom: 'Toit du raccourci A', x: RACCOURCI_X, y: -8.1, z: 5, plan: 'x', portee: 4.4, tube: 1.3, graine: 4, haut: [0.60, 0.36, 0.40] },
   { nom: 'Toit du raccourci B', x: RACCOURCI_X, y: -8.1, z: -5, plan: 'x', portee: 4.4, tube: 1.3, graine: 5, haut: [0.60, 0.36, 0.40] },
+  // Les côtes de la galerie : trois arceaux de roche par-dessus le canyon.
+  { nom: 'Côte de la galerie A', x: -12, y: -6.4, z: -34, plan: 'z', portee: 5.0, tube: 1.1, graine: 6, haut: [0.40, 0.34, 0.60] },
+  { nom: 'Côte de la galerie B', x: 0, y: -6.0, z: -34, plan: 'z', portee: 5.2, tube: 1.2, graine: 7, haut: [0.46, 0.32, 0.58] },
+  { nom: 'Côte de la galerie C', x: 12, y: -6.4, z: -34, plan: 'z', portee: 5.0, tube: 1.1, graine: 8, haut: [0.40, 0.34, 0.60] },
 ];
 const A0 = -0.35;
 
@@ -212,10 +247,86 @@ function normale(x, y, z, out) {
 // Courant porteur de la ligne nord : 4 m/s vers l'est.
 export const COURANT = { x0: -18, x1: 22, y0: -10.5, y1: -5.5, z0: R - 4, z1: R + 4, vx: -4, vy: 0, vz: 0 };
 
+// ------------------------------------------------------------------ veines de courant
+// Des rubans d'eau vive, étroits (1,5 m de rayon) et sinueux, à l'écart de la trajectoire : qui s'y glisse est emporté
+// à 6,5 m/s de plus. Chacune est décrite par quelques points de passage (abscisse, écart de côté, profondeur), l'écart
+// étant positif vers l'extérieur du circuit ; celle de la galerie est donnée directement dans le monde.
+export const VEINE = { rayon: 1.5, force: 6.5, pas: 0.8 };
+const TRACE_VEINES = [
+  { nom: 'Corde du départ', piste: [[15, -3.3, -7.9], [22, -4.1, -8.8], [30, -3.9, -9.2], [37, -3.1, -8.7], [42, -3.0, -8.4]] },
+  { nom: 'Veine de l\'arche', piste: [[103, 3.4, -8.9], [112, 4.3, -8.2], [122, 4.5, -7.6], [131, 3.6, -8.1], [138, 3.0, -8.6]] },
+  { nom: 'Veine des lucioles', monde: [[-26, -7.7, -28.4], [-21.5, -7.6, -32.2], [-15, -7.9, -34.3], [-8, -7.4, -33.5], [-1, -7.9, -34.5], [6, -7.3, -33.5], [13, -7.8, -34.4], [20.5, -7.6, -32.9], [25.5, -7.7, -28.9]] },
+  { nom: 'Dernière corde', piste: [[227, -3.2, -8.9], [234, -4.0, -9.5], [242, -3.9, -9.6], [248, -3.3, -9.2], [251.5, -3.2, -9.0]] },
+];
+
+function splineDe(P, pas) {
+  // Catmull-Rom passant par tous les points, rééchantillonnée à pas à peu près constant.
+  const pts = [], n = P.length;
+  for (let i = 0; i < n - 1; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[i], c = P[i + 1], d = P[Math.min(n - 1, i + 2)];
+    const k = Math.max(2, Math.ceil(Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z) / pas));
+    for (let j = 0; j < k + (i === n - 2 ? 1 : 0); j++) {
+      const t = j / k, t2 = t * t, t3 = t2 * t;
+      const f = (q) => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3);
+      pts.push({ x: f('x'), y: f('y'), z: f('z') });
+    }
+  }
+  return pts;
+}
+
+let _veines = null;
+/** Les veines du circuit : points (un tous les 0,8 m), direction en chaque point, longueur, boîte englobante. */
+export function veines() {
+  if (_veines) return _veines;
+  const piste = new Piste();
+  _veines = TRACE_VEINES.map((v) => {
+    const cles = v.monde ? v.monde.map(([x, y, z]) => ({ x, y, z })) : v.piste.map(([s, lat, y]) => {
+      const p = piste.pointA(s), t = piste.tangenteA(s), l = Math.hypot(t.x, t.z) || 1;
+      return { x: p.x + t.z / l * lat, y, z: p.z - t.x / l * lat };
+    });
+    const pts = splineDe(cles, VEINE.pas), n = pts.length;
+    const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity };
+    let longueur = 0;
+    pts.forEach((p, i) => {
+      const q = pts[Math.min(n - 1, i + 1)], o = pts[Math.max(0, i - 1)], l = Math.hypot(q.x - o.x, q.y - o.y, q.z - o.z) || 1;
+      p.tx = (q.x - o.x) / l; p.ty = (q.y - o.y) / l; p.tz = (q.z - o.z) / l;
+      p.s = longueur;
+      if (i < n - 1) longueur += Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+      b.x0 = Math.min(b.x0, p.x); b.x1 = Math.max(b.x1, p.x); b.y0 = Math.min(b.y0, p.y); b.y1 = Math.max(b.y1, p.y); b.z0 = Math.min(b.z0, p.z); b.z1 = Math.max(b.z1, p.z);
+    });
+    return { nom: v.nom, pts, longueur, boite: b, secrete: !!v.monde };
+  });
+  return _veines;
+}
+
+const _dans = { veine: -1, k: 0, d: 0, part: 0 };
+/** La veine qui contient le point p, s'il y en a une : son numéro, le point le plus proche, la distance à l'axe, la part parcourue (0 à 1). */
+export function veineA(p, out = _dans) {
+  const V = veines(), r = VEINE.rayon;
+  out.veine = -1;
+  for (let i = 0; i < V.length; i++) {
+    const v = V[i], b = v.boite;
+    if (p.x < b.x0 - r || p.x > b.x1 + r || p.y < b.y0 - r || p.y > b.y1 + r || p.z < b.z0 - r || p.z > b.z1 + r) continue;
+    let best = r * r, k = -1;
+    for (let j = 0; j < v.pts.length; j++) {
+      const q = v.pts[j], d = (p.x - q.x) ** 2 + (p.y - q.y) ** 2 + (p.z - q.z) ** 2;
+      if (d < best) { best = d; k = j; }
+    }
+    if (k >= 0) { out.veine = i; out.k = k; out.d = Math.sqrt(best); out.part = v.pts[k].s / v.longueur; return out; }
+  }
+  return out;
+}
+
 export const MONDE = {
   courant(p, out) {
     const c = COURANT;
     if (p.x > c.x0 && p.x < c.x1 && p.y > c.y0 && p.y < c.y1 && p.z > c.z0 && p.z < c.z1) { out.x = c.vx; out.y = c.vy; out.z = c.vz; }
+    // Dans une veine : emporté le long de son axe, à pleine force au coeur, moins sur les bords.
+    const dv = veineA(p);
+    if (dv.veine >= 0) {
+      const q = veines()[dv.veine].pts[dv.k], f = VEINE.force * (1 - 0.45 * smoothstep(0.55, 1, dv.d / VEINE.rayon));
+      out.x = q.tx * f; out.y = q.ty * f; out.z = q.tz * f;
+    }
     return out;
   },
 
@@ -250,12 +361,48 @@ export const MONDE = {
   },
 };
 
-/** Anneaux : 10 par tour, le premier est la ligne de départ. */
+/** Anneaux : 10 par tour, le premier est la ligne de départ. Les autres ne sont plus enfilés sur la trajectoire : chacun
+    est décalé de côté et en hauteur (la trajectoire y passe encore, mais plus au centre), pour que le tour ondule. */
+const DECALAGES = [[0, 0], [1.7, 0.5], [-1.5, -0.7], [1.2, 0.8], [-1.8, 0.4], [1.6, -0.6], [-1.3, 0.3], [0.9, 0.2], [-1.0, 0.3], [1.5, -0.5]];
+export const ELAN_ANNEAU = 1;   // m/s gagnés en passant un grand anneau
+export const ELAN_PERLE = 3;    // m/s gagnés en passant une perle
 export function anneaux(piste) {
   const liste = [];
   for (let i = 0; i < 10; i++) {
     const s = i * piste.longueur / 10 + (i === 0 ? 6 : 0);
-    liste.push({ s, p: piste.pointA(s), t: piste.tangenteA(s), rayon: i === 0 ? 4.2 : 3, depart: i === 0 });
+    const p = piste.pointA(s), t = piste.tangenteA(s), l = Math.hypot(t.x, t.z) || 1, [lat, haut] = DECALAGES[i];
+    p.x += t.z / l * lat; p.z -= t.x / l * lat; p.y += haut;
+    liste.push({ s, p, t, rayon: i === 0 ? 4.2 : 3, depart: i === 0 });
   }
   return liste;
+}
+
+/** Perles : dix petits anneaux d'or (1,2 m de rayon) hors de la trajectoire — au bout des veines, contre les parois,
+    au ras du sable, au-dessus de l'eau, dans le raccourci et dans la galerie. Chacune se prend une fois par tour. */
+export const RAYON_PERLE = 1.2;
+const TRACE_PERLES = [
+  { nom: 'au bout de la corde du départ', piste: [45.5, -3.0, -8.4] },
+  { nom: 'au-dessus du courant', piste: [70, 4.6, -4.4] },
+  { nom: 'au ras du sable', piste: [92, -4.2, -10.2] },
+  { nom: 'au bout de la veine de l\'arche', piste: [141.5, 2.9, -8.7] },
+  { nom: 'dans le raccourci', monde: [RACCOURCI_X, -6.6, 0], vers: [0, 0, -1] },
+  { nom: 'en plein saut', piste: [190, 0, 1.9] },
+  { nom: 'dans la galerie, à l\'entrée', veine: [2, 0.27] },
+  { nom: 'dans la galerie, au milieu', veine: [2, 0.52] },
+  { nom: 'dans la galerie, à la sortie', veine: [2, 0.76] },
+  { nom: 'au bout de la dernière corde', piste: [0.8, -3.0, -8.8] },
+];
+export function perles(piste) {
+  return TRACE_PERLES.map((d) => {
+    let p, t;
+    if (d.monde) { p = { x: d.monde[0], y: d.monde[1], z: d.monde[2] }; t = { x: d.vers[0], y: d.vers[1], z: d.vers[2] }; }
+    else if (d.veine) {
+      const v = veines()[d.veine[0]], q = v.pts[Math.round(d.veine[1] * (v.pts.length - 1))];
+      p = { x: q.x, y: q.y, z: q.z }; t = { x: q.tx, y: q.ty, z: q.tz };
+    } else {
+      const [s, lat, y] = d.piste, c = piste.pointA(s), tg = piste.tangenteA(s), l = Math.hypot(tg.x, tg.z) || 1;
+      p = { x: c.x + tg.z / l * lat, y, z: c.z - tg.x / l * lat }; t = { x: tg.x / l, y: 0, z: tg.z / l };
+    }
+    return { nom: d.nom, p, t, rayon: RAYON_PERLE, s: piste.projeter(p), galerie: !!d.veine };
+  });
 }
