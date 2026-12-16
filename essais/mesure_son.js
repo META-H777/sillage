@@ -1,6 +1,7 @@
 // Mesure de la bande-son, hors du temps réel et sans rien faire entendre : le navigateur calcule une course type
 // d'une minute dans un contexte audio « hors ligne », puis on lit les niveaux du résultat.
-// Dans la console du jeu :  (await import('./essais/mesure_son.js')).mesurer().then(console.table)
+// Dans la console du jeu :  (await import('./essais/mesure_son.js')).mesurer('glaces').then(console.table)
+// Mers : recif (par défaut), lanternes, glaces, emeraude, cite.
 import { Sons, NOIRE } from '../js/son.js';
 
 const DUREE = 64, PAS_ETAT = 0.05;
@@ -54,8 +55,10 @@ function tfr(re, im) { // transformée de Fourier rapide, sur place
 
 const dB = (v) => (v > 0 ? +(20 * Math.log10(v)).toFixed(1) : -120);
 
-export async function rendre() {
-  const F = 44100, ctx = new OfflineAudioContext(2, F * DUREE, F), sons = new Sons({ ctx });
+/** avant(sons) : pour un essai, retoucher l'orchestre avant qu'il ne joue (faire taire une couche, par exemple). */
+export async function rendre(mer = 'recif', avant = null) {
+  const F = 44100, ctx = new OfflineAudioContext(2, F * DUREE, F), sons = new Sons({ ctx, mer });
+  if (avant) avant(sons);
   const L = partition(sons);
   let i = 0;
   const etape = (t) => { sons.etat(scenario(t), PAS_ETAT); while (i < L.length && L[i][0] <= t + 1e-6) L[i++][1](); sons.maj(); };
@@ -64,8 +67,9 @@ export async function rendre() {
   return ctx.startRendering();
 }
 
-export async function mesurer() {
-  const buf = await rendre(), F = buf.sampleRate, g = buf.getChannelData(0), d = buf.getChannelData(1);
+export async function mesurer(mer = 'recif') { return tableau(await rendre(mer)); }
+export function tableau(buf) {
+  const F = buf.sampleRate, g = buf.getChannelData(0), d = buf.getChannelData(1);
   const plages = [['menu', 0, 4], ['décompte', 4, 7], ['course, chaîne qui monte', 7, 14], ['course, pleine chaîne', 14, 20], ['saut (hors de l\'eau)', 20, 21.4],
     ['après un choc', 24, 26], ['requin', 30, 34], ['galerie secrète', 38, 43], ['dernier tour', 44, 56], ['arrivée', 56, 61], ['pause', 61, 64]];
   const BANDES = [0, 120, 400, 2000, 6000, 22050], N = 4096;
@@ -99,8 +103,8 @@ export async function mesurer() {
 }
 
 /** Le même rendu en fichier son (WAV 16 bits), pour l'écouter ou le garder. */
-export async function fichier() {
-  const buf = await rendre(), n = buf.length, F = buf.sampleRate, vue = new DataView(new ArrayBuffer(44 + n * 4));
+export async function fichier(mer = 'recif') {
+  const buf = await rendre(mer), n = buf.length, F = buf.sampleRate, vue = new DataView(new ArrayBuffer(44 + n * 4));
   const txt = (o, s) => { for (let i = 0; i < s.length; i++) vue.setUint8(o + i, s.charCodeAt(i)); };
   txt(0, 'RIFF'); vue.setUint32(4, 36 + n * 4, true); txt(8, 'WAVEfmt '); vue.setUint32(16, 16, true); vue.setUint16(20, 1, true); vue.setUint16(22, 2, true);
   vue.setUint32(24, F, true); vue.setUint32(28, F * 4, true); vue.setUint16(32, 4, true); vue.setUint16(34, 16, true); txt(36, 'data'); vue.setUint32(40, n * 4, true);

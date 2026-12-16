@@ -1,15 +1,20 @@
 // SILLAGE - le son. La course et les bruitages sont joués en direct par le navigateur, sans aucun fichier audio.
 // Seul le thème du menu est un morceau enregistré (musique/menu.mp3) : s'il manque ou ne peut pas être lu, le menu
 // retrouve sa musique jouée en direct, et rien d'autre ne change.
-// La musique est une partition adaptative en ré majeur à 100 battements par minute, soit exactement le rythme de nage
-// (un battement toutes les 0,6 s) : le pied de la musique tombe là où le joueur doit battre. Elle se construit par couches
-// qui entrent avec l'intensité de la course (chaîne de battements parfaits, vitesse, dernier tour) :
-//   nappe (toujours) → basse et pied → arpège → contretemps → cloches → claquement du dernier tour.
+// La musique est une partition adaptative à 100 battements par minute, soit exactement le rythme de nage (un battement toutes
+// les 0,6 s) : le pied de la musique tombe là où le joueur doit battre. Elle se construit par couches qui entrent avec
+// l'intensité de la course (chaîne de battements parfaits, vitesse, dernier tour) :
+//   nappe (toujours) → basse et pied → arpège → percussions → thème de Nao → renfort du dernier tour.
+// Chaque mer a sa couleur : accords, thème, instruments et taille de la salle sont écrits dans musiques.js, et les notes des
+// instruments propres à une mer sont calculées par instruments.js pendant le voyage. Ce fichier-ci est l'orchestre commun.
 // Hors de l'eau le filtre s'ouvre d'un coup ; quand le requin approche, un bourdon grave s'installe.
-// La profondeur vient de trois plans : devant, le rythme et l'arpège, secs ; au milieu, la nappe et les cloches ; au loin,
-// une grotte longue et sombre où passe de temps en temps un chant lointain. Tout en bas, une note très grave tient l'accord.
+// La profondeur vient de trois plans : devant, le rythme et l'arpège, secs ; au milieu, la nappe et le thème ; au loin, une
+// grande salle (grotte, glace, sous-bois ou pierre) où passe de temps en temps un chant lointain. Tout en bas, une note très grave tient l'accord.
 // Le mixage suit les règles d'un studio : rien de grave dans la réverbération, le bas-médium dégagé, le grave qui s'efface
 // sous chaque coup de pied, et les bruits (eau, souffles, contretemps) tenus loin derrière la musique.
+
+import { MUSIQUES, ACCENT, sous, quinteOuOctave, dansAccord, gravir } from './musiques.js';
+import { FABRIQUES } from './instruments.js';
 
 /** Le tempo : une noire dure le temps d'un battement de nage, un pas de séquenceur vaut une double croche. */
 export const NOIRE = 0.6, PAS = NOIRE / 4;
@@ -17,33 +22,6 @@ export const NOIRE = 0.6, PAS = NOIRE / 4;
 const hz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a, b, t) => a + (b - a) * clamp01(t);
-
-// Huit accords de deux mesures (4,8 s chacun, 38 s la boucle). basse : note grave ; nappe : quatre voix ; tout en notes MIDI.
-const ACCORDS = [
-  { basse: 38, nappe: [57, 62, 64, 66] }, // Ré add9
-  { basse: 35, nappe: [57, 59, 62, 66] }, // Si m7
-  { basse: 43, nappe: [55, 59, 62, 66] }, // Sol maj7
-  { basse: 45, nappe: [57, 62, 64, 69] }, // La sus4
-  { basse: 42, nappe: [57, 62, 64, 66] }, // Ré / Fa#
-  { basse: 40, nappe: [55, 59, 62, 64] }, // Mi m7
-  { basse: 43, nappe: [55, 59, 62, 66] }, // Sol maj7
-  { basse: 45, nappe: [55, 57, 62, 64] }, // La 7 sus
-];
-// Le chant des cloches : quatre phrases de deux mesures, en gamme pentatonique de ré. [pas (0 à 31), note, durée en pas].
-const PHRASES = [
-  [[0, 81, 6], [8, 78, 4], [14, 76, 2], [16, 74, 8], [28, 76, 4]],
-  [[0, 83, 6], [8, 81, 4], [12, 78, 4], [16, 76, 10]],
-  [[0, 86, 4], [6, 83, 2], [8, 81, 6], [16, 78, 4], [20, 81, 4], [24, 83, 8]],
-  [[0, 81, 8], [12, 83, 4], [16, 86, 6], [24, 88, 8]],
-];
-const BASSE_VIVE = [0, 3, 6, 8, 11, 14];       // pas joués par la basse quand la course s'anime (3 + 3 + 2)
-const ARPEGE = [0, 1, 2, 3, 2, 1, 3, 2];       // ordre des voix de l'accord
-// Le battement de Nao joue une note de la gamme, plus haute à chaque cran de chaîne : il fait partie de la musique.
-const GAMME = [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.26, 739.99, 880.0];
-const PERLES = [880, 987.77, 1108.73, 1174.66, 1318.51, 1479.98, 1760, 1975.53, 2217.46, 2349.32];
-// La seconde voix des cloches chante deux crans plus bas dans la gamme pentatonique de ré : une quarte, parfois une tierce.
-const PENTA = [2, 4, 6, 9, 11];
-function deuxCransSous(midi) { let n = midi, crans = 0; while (crans < 2) { n--; if (PENTA.includes(n % 12)) crans++; } return n; }
 
 // Les bruits de fond, tenus bas : ils donnent le lieu, ils ne doivent jamais passer devant la musique.
 const EAU = 0.045;        // le grondement de l'eau (il était à 0,10 : −7 dB)
@@ -55,15 +33,16 @@ export class Sons {
   /** muet : aucun son (essais automatiques) ; sourd : tout le son tourne mais rien ne sort (essais du son lui-même) ;
       lire / ecrire : le réglage gardé sur l'appareil ;
       ctx : un contexte audio déjà prêt (pour mesurer la musique hors du temps réel) ;
-      theme : l'adresse du morceau du menu, s'il y en a un. */
-  constructor({ muet = false, sourd = false, lire = () => null, ecrire = () => {}, ctx = null, theme = '' } = {}) {
+      theme : l'adresse du morceau du menu, s'il y en a un ; mer : la mer de départ, donc la couleur de la musique. */
+  constructor({ muet = false, sourd = false, lire = () => null, ecrire = () => {}, ctx = null, theme = '', mer = 'recif' } = {}) {
     this.ecrire = ecrire; this.sourd = sourd;
+    this.couleur = MUSIQUES[mer] || MUSIQUES.recif; this.suivante = null; this.changeA = 0; this.banc = {}; this.aFaire = [];
     this.adresseTheme = ctx ? '' : theme; this.theme = null; this.themeJoue = false; this.themeEnAttente = false; this.themeRefuse = false; this.themeRepos = 0;
     this.voulu = !muet && lire() !== '0';
     this.actif = false; this.ctx = null; this.tic = null;
     this.mode = 'menu'; this.I = 0; this.chaine = 0; this.dernierTour = false; this.sourdJusqua = 0;
     this.pas = 0; this.tPas = 0; this.vus = new Map(); this.reprise = -1;
-    if (ctx) { this.ctx = ctx; this.monter(); this.actif = true; this.sortie.gain.value = 1; }
+    if (ctx) { this.ctx = ctx; this.monter(); this.fabriquer(true); this.actif = true; this.sortie.gain.value = 1; }
   }
 
   /** À appeler depuis un geste du joueur : les navigateurs refusent le son avant. */
@@ -110,7 +89,7 @@ export class Sons {
   }
 
   monter() {
-    const c = this.ctx;
+    const c = this.ctx, M = this.couleur;
     // Sortie : une compression douce qui soude l'ensemble, puis un limiteur qui interdit toute saturation.
     this.sortie = this.gain(0);
     const colle = c.createDynamicsCompressor();
@@ -137,35 +116,36 @@ export class Sons {
     // Rien de grave n'y entre (coupe-bas à 240 Hz) : une réverbération grave ne donne pas de la profondeur, elle noie.
     // Le son y arrive 24 ms après le son direct : l'attaque reste nette devant, la salle s'ouvre derrière.
     this.salle = this.filtre('highpass', 240, 0.6);
-    const avance = c.createDelay(0.1), grotte = c.createConvolver(), voile = this.filtre('lowpass', 6800, 0.5);
-    avance.delayTime.value = 0.024;
-    grotte.buffer = this.reponse(4.2);
-    this.retour = this.gain(0.94); // elle revient dans la musique : quand le thème du menu joue, tout se tait ensemble
-    this.salle.connect(avance); avance.connect(grotte); grotte.connect(voile); voile.connect(this.retour); this.retour.connect(this.musique);
+    this.avance = c.createDelay(0.1); this.voile = this.filtre('lowpass', M.salle.voile, 0.5);
+    this.avance.delayTime.value = 0.024;
+    this.retour = this.gain(M.salle.retour); // elle revient dans la musique : quand le thème du menu joue, tout se tait ensemble
+    this.salle.connect(this.avance); this.voile.connect(this.retour); this.retour.connect(this.musique);
+    this.batirSalle(M.salle);
     const versSalle = this.gain(0.16);
     this.effets.connect(versSalle); versSalle.connect(this.salle);
 
     // L'écho : un ping-pong en croche pointée (0,45 s) à gauche, croche (0,3 s) à droite.
     this.echo = this.gain(1);
     const eg = c.createDelay(1), ed = c.createDelay(1), ef = this.filtre('lowpass', 2400, 0.5), eh = this.filtre('highpass', 320, 0.5), boucle = this.gain(0.34);
-    eg.delayTime.value = NOIRE * 0.75; ed.delayTime.value = NOIRE * 0.5;
     this.echo.connect(eh); eh.connect(eg); eg.connect(ef); ef.connect(ed); ed.connect(boucle); boucle.connect(eg);
     const pg = this.cote(-0.65), pd = this.cote(0.65), niveauEcho = this.gain(0.55);
     eg.connect(pg); ed.connect(pd); pg.connect(niveauEcho); pd.connect(niveauEcho); niveauEcho.connect(this.musique);
+    this.reglerEcho = (E) => { eg.delayTime.value = E.gauche; ed.delayTime.value = E.droite; ef.frequency.value = E.voile; boucle.gain.value = E.boucle; niveauEcho.gain.value = E.niveau; };
+    this.reglerEcho(M.echo);
 
     // Nappe : quatre voix, deux dents de scie désaccordées par voix, étalées de gauche à droite. Le pied la fait respirer.
     this.nappeFiltre = this.filtre('lowpass', 600, 0.8);
     this.nappe = this.gain(1);
-    const entreeNappe = this.gain(0.0001);
-    entreeNappe.gain.setTargetAtTime(1, c.currentTime, 2.2);
-    this.nappeFiltre.connect(entreeNappe); entreeNappe.connect(this.nappe); this.nappe.connect(this.musique);
+    this.entreeNappe = this.gain(0.0001);
+    this.entreeNappe.gain.setTargetAtTime(M.nappe.niveau, c.currentTime, 2.2);
+    this.nappeFiltre.connect(this.entreeNappe); this.entreeNappe.connect(this.nappe); this.nappe.connect(this.musique);
     const nappeSalle = this.gain(0.45);
     this.nappe.connect(nappeSalle); nappeSalle.connect(this.salle);
     this.voix = [];
     // Deux ondulations très lentes, une par côté, font flotter la justesse de quelques centièmes : la nappe devient un choeur
     // large, et la gauche ne dit jamais tout à fait la même chose que la droite.
     const flotte = [0.13, 0.19].map((f) => { const l = c.createOscillator(), a = this.gain(5); l.frequency.value = f; l.connect(a); l.start(); return a; });
-    ACCORDS[0].nappe.forEach((n, i) => {
+    M.accords[0].nappe.forEach((n, i) => {
       for (const d of [-8, 8]) {
         const o = c.createOscillator(), g = this.gain(i === 0 ? 0.026 : 0.022), p = this.cote((d < 0 ? -1 : 1) * (0.4 + 0.15 * i)); // chaque note a une voix à gauche, une à droite
         o.type = 'sawtooth'; o.frequency.value = hz(n); o.detune.value = d;
@@ -176,7 +156,13 @@ export class Sons {
     });
     // Le filtre de la nappe ondule lentement : elle n'est jamais immobile.
     const houle = c.createOscillator(), ampleur = this.gain(260);
-    houle.frequency.value = 0.09; houle.connect(ampleur); ampleur.connect(this.nappeFiltre.detune); houle.start();
+    houle.connect(ampleur); ampleur.connect(this.nappeFiltre.detune);
+    this.reglerNappe = (N) => {
+      const onde = N.onde ? c.createPeriodicWave(new Float32Array(N.onde.length + 1), Float32Array.from([0, ...N.onde])) : null;
+      for (const v of this.voix) { if (onde) v.o.setPeriodicWave(onde); else v.o.type = 'sawtooth'; }
+      houle.frequency.value = N.houle[0]; ampleur.gain.value = N.houle[1];
+    };
+    this.reglerNappe(M.nappe); houle.start();
     // Un scintillement à l'octave, presque tout en réverbération : il monte avec l'intensité et dans la galerie.
     this.scintille = this.gain(0);
     this.voixHaute = c.createOscillator(); this.voixHaute.type = 'sine'; this.voixHaute.frequency.value = hz(78);
@@ -184,7 +170,7 @@ export class Sons {
 
     // Le fond : une seule note très grave qui tient la fondamentale de l'accord, et s'efface sous chaque coup de pied.
     // Un téléphone ne la rend pas ; au casque ou sur des enceintes, c'est elle qui donne le sol sous la musique.
-    this.sub = c.createOscillator(); this.sub.frequency.value = hz(ACCORDS[0].basse);
+    this.sub = c.createOscillator(); this.sub.frequency.value = hz(M.accords[0].basse);
     this.subNiveau = this.gain(0); this.subPompe = this.gain(1);
     this.sub.connect(this.subNiveau); this.subNiveau.connect(this.subPompe); this.subPompe.connect(this.musique); this.sub.start();
 
@@ -219,8 +205,53 @@ export class Sons {
     for (const f of [73.42, 77.78, 146.83]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(fm); o.start(); }
     fm.connect(tremble); tremble.connect(this.tension); this.tension.connect(this.sortie);
 
+    this.installerBanc(M);
     this.tPas = c.currentTime + 0.1; this.pas = 0;
     if (this.adresseTheme) this.monterTheme();
+  }
+
+  // ------------------------------------------------------------------ la couleur de chaque mer
+  /** Change de mer. La musique en direct s'efface en un tiers de seconde, la table de mixage et les instruments sont changés dans
+      le silence (sous le voile du voyage), puis elle revient. Même instant, même tempo : seul l'habit change. */
+  mer(id) {
+    const M = MUSIQUES[id] || MUSIQUES.recif;
+    if (M === (this.suivante || this.couleur)) return;
+    if (!this.ctx) { this.couleur = M; return; } // pas encore de son : monter() prendra la bonne couleur
+    this.suivante = M === this.couleur ? null : M;
+    this.changeA = this.ctx.currentTime + 0.35;
+  }
+  habiller(M) {
+    const t = this.ctx.currentTime;
+    this.couleur = M; this.suivante = null;
+    for (const [g, v] of [[this.retour.gain, M.salle.retour], [this.entreeNappe.gain, M.nappe.niveau]]) { g.cancelScheduledValues(t); g.setValueAtTime(v, t); }
+    this.batirSalle(M.salle); this.reglerEcho(M.echo); this.reglerNappe(M.nappe); this.installerBanc(M);
+    this.tPas = t + 0.1; this.pas = 0; this.reprise = -1;
+  }
+  batirSalle(S) {
+    const grotte = this.ctx.createConvolver();
+    grotte.buffer = this.reponse(S);
+    if (this.grotte) { this.avance.disconnect(this.grotte); this.grotte.disconnect(); }
+    this.avance.connect(grotte); grotte.connect(this.voile); this.grotte = grotte;
+    this.voile.frequency.value = S.voile;
+  }
+  /** Les instruments propres à une mer, chacun à sa place dans la pièce : devant, dans l'écho, ou au fond de la salle.
+      Leurs notes sont calculées une par image (fabriquer), donc sans saccade ; un instrument se tait tant qu'il n'est pas complet. */
+  installerBanc(M) {
+    for (const b of Object.values(this.banc)) { b.somme.disconnect(); b.places.forEach((p) => p.disconnect()); }
+    this.banc = {}; this.aFaire = [];
+    for (const [nom, r] of Object.entries(M.instruments)) {
+      const b = { notes: [], reste: 0, fin: r.fin, large: r.large, somme: this.gain(1), places: new Map() };
+      for (const [niveau, vers] of [[r.sec, this.musique], [r.echo, this.echo], [r.salle, this.salle]]) if (niveau) { const g = this.gain(niveau); b.somme.connect(g); g.connect(vers); }
+      for (const [num, recette] of FABRIQUES[nom](this.ctx.sampleRate)) { b.reste++; this.aFaire.push([b, num, recette]); }
+      this.banc[nom] = b;
+    }
+  }
+  fabriquer(tout = false) {
+    while (this.aFaire.length) {
+      const [b, num, recette] = this.aFaire.shift(), d = recette(), son = this.ctx.createBuffer(1, d.length, this.ctx.sampleRate);
+      son.copyToChannel(d, 0); b.notes.push([num, son]); b.reste--;
+      if (!tout) return;
+    }
   }
 
   // ------------------------------------------------------------------ le thème du menu
@@ -262,19 +293,20 @@ export class Sons {
     this.vers(this.themeNiveau.gain, this.themeJoue ? THEME : 0, this.themeJoue ? 0.5 : 0.3);
   }
 
-  /** La réponse de la salle, une grotte sous-marine : quelques échos nets tout de suite (les parois proches), puis une
-      queue dont l'aigu s'éteint en une seconde et dont le médium sombre tient quatre secondes. Gauche et droite diffèrent. */
-  reponse(duree) {
+  /** La réponse de la salle : quelques échos nets tout de suite (les parois proches), puis une queue dont l'aigu s'éteint vite
+      et dont le médium sombre tient longtemps. Gauche et droite diffèrent. sombre et clair : [voile, force, durée en s] ;
+      parois : [combien, premier écho en s, écart en s, force gardée d'un écho au suivant]. */
+  reponse({ duree, sombre: [gs, vs, ts], clair: [gc, vc, tc], parois: [combien, premier, ecart, perte] }) {
     const c = this.ctx, F = c.sampleRate, n = Math.floor(F * duree), buf = c.createBuffer(2, n, F);
     for (let v = 0; v < 2; v++) {
       const d = buf.getChannelData(v);
       let sombre = 0, clair = 0;
       for (let i = 0; i < n; i++) {
         const s = i / F, blanc = Math.random() * 2 - 1;
-        sombre += (blanc - sombre) * 0.13; clair += (blanc - clair) * 0.6;
-        d[i] = (clair * 0.55 * Math.exp(-s / 0.3) + sombre * 2.1 * Math.exp(-s / 0.58)) * Math.min(1, i / (F * 0.006)) * Math.min(1, (n - i) / (F * 0.4));
+        sombre += (blanc - sombre) * gs; clair += (blanc - clair) * gc;
+        d[i] = (clair * vc * Math.exp(-s / tc) + sombre * vs * Math.exp(-s / ts)) * Math.min(1, i / (F * 0.006)) * Math.min(1, (n - i) / (F * 0.4));
       }
-      for (let k = 0; k < 7; k++) d[Math.floor(F * (0.009 + 0.012 * k + Math.random() * 0.007))] += (k % 2 ? -1 : 1) * 0.8 * Math.pow(0.76, k);
+      for (let k = 0; k < combien; k++) d[Math.floor(F * (premier + ecart * k + Math.random() * 0.007))] += (k % 2 ? -1 : 1) * 0.8 * Math.pow(perte, k);
     }
     return buf;
   }
@@ -284,6 +316,9 @@ export class Sons {
       air (hors de l'eau), dernierTour, requin (0 à 1), galerie }. */
   etat(e, dt) {
     if (!this.actif) return;
+    if (this.suivante && this.ctx.currentTime >= this.changeA) this.habiller(this.suivante);
+    if (this.aFaire.length) this.fabriquer();
+    const M = this.couleur;
     this.mode = e.mode; this.dernierTour = !!e.dernierTour; this.galerie = !!e.galerie;
     this.suivreTheme(e.mode, dt);
     const cible = e.mode === 'course' ? clamp01(0.22 + 0.5 * (e.chaine || 0) / 8 + 0.28 * clamp01(((e.vitesse || 0) - 10) / 10) + (e.dernierTour ? 0.12 : 0))
@@ -291,16 +326,16 @@ export class Sons {
     // L'intensité monte vite (une seconde) et retombe lentement : la musique ne s'effondre pas au premier faux pas.
     this.I += (cible - this.I) * (1 - Math.exp(-dt / (cible > this.I ? 0.9 : 2.4)));
     const I = this.I, sourd = this.ctx.currentTime < this.sourdJusqua, menace = clamp01(e.requin || 0);
-    this.vers(this.nappeFiltre.frequency, lerp(520, 2600, I) * (e.galerie ? 0.75 : 1), 0.3);
+    this.vers(this.nappeFiltre.frequency, lerp(M.nappe.filtre[0], M.nappe.filtre[1], I) * (e.galerie ? 0.75 : 1), 0.3);
     this.vers(this.clarte.frequency, e.mode === 'pause' ? 480 : sourd ? 360 : e.air ? 17000 : e.mode === 'menu' ? 3400 : lerp(2800, 11000, I), e.air || sourd ? 0.04 : 0.2);
-    this.vers(this.eau.gain, e.air ? EAU * 0.15 : this.themeJoue ? EAU * 0.5 : EAU, 0.1);
-    this.vers(this.subNiveau.gain, e.mode === 'course' ? 0.026 + 0.03 * I : e.mode === 'menu' ? 0.02 : e.mode === 'arrivee' ? 0.03 : 0, 0.5);
+    this.vers(this.eau.gain, EAU * M.eau * (e.air ? 0.15 : this.themeJoue ? 0.5 : 1), 0.1);
+    this.vers(this.subNiveau.gain, M.fond * (e.mode === 'course' ? 0.026 + 0.03 * I : e.mode === 'menu' ? 0.02 : e.mode === 'arrivee' ? 0.03 : 0), 0.5);
     this.vers(this.vent.gain, e.air ? 0.05 : 0, e.air ? 0.05 : 0.12);
-    this.vers(this.scintille.gain, e.galerie ? 0.03 : 0.014 * clamp01((I - 0.55) / 0.45), 0.6);
+    this.vers(this.scintille.gain, M.scintille * (e.galerie ? 0.03 : 0.014 * clamp01((I - 0.55) / 0.45)), 0.6);
     this.vers(this.tension.gain, 0.15 * menace, 0.25);
     this.vers(this.pouls.frequency, 4 + 6 * menace, 0.3);
-    // Quand le thème du menu joue, la musique en direct se tait tout entière (nappe, écho et salle compris).
-    this.vers(this.musique.gain, this.themeJoue ? 0 : e.mode === 'pause' ? 0.45 : 0.9 - 0.22 * menace, 0.3);
+    // Quand le thème du menu joue, la musique en direct se tait tout entière (nappe, écho et salle compris). Pendant un voyage aussi.
+    this.vers(this.musique.gain, this.themeJoue || this.suivante ? 0 : M.volume * (e.mode === 'pause' ? 0.45 : 0.9 - 0.22 * menace), this.suivante ? 0.07 : 0.3);
   }
 
   /** Ancien nom, gardé pour le jeu : la chaîne de battements parfaits. */
@@ -322,6 +357,7 @@ export class Sons {
     const t = this.ctx.currentTime + 0.03;
     this.tPas = t; this.pas = 0;
     this.pied(t, 0.7, 0.5);
+    this.signature(t);
     this.ecume(0.13, 1.4);
   }
 
@@ -357,64 +393,71 @@ export class Sons {
   }
 
   jouerPas(n, t) {
-    const k = n % 16, dansAccord = n % 32, rang = Math.floor(n / 32), A = ACCORDS[rang % ACCORDS.length];
-    const I = this.I, mode = this.mode;
-    if (dansAccord === 0) {
+    const M = this.couleur, k = n % 16, dans = n % 32, rang = Math.floor(n / 32), A = M.accords[rang % M.accords.length];
+    const I = this.I, mode = this.mode, course = mode === 'course';
+    if (dans === 0) {
       this.voix.forEach((v) => v.o.frequency.setTargetAtTime(hz(A.nappe[v.i]), t, 0.14));
       this.voixHaute.frequency.setTargetAtTime(hz(A.nappe[3] + 12), t, 0.3);
       this.sub.frequency.setTargetAtTime(hz(A.basse), t, 0.06);
     }
     if (mode === 'pause' || mode === 'decompte' || (mode === 'menu' && this.themeJoue)) return;
     // Le chant lointain : au calme toutes les dix secondes, en course une fois par tour à peu près, et plus discret.
-    if (dansAccord === 8 && (mode === 'course' ? rang % 4 === 1 : rang % 2 === 1)) {
-      const monte = rang % 4 === 1;
-      this.chant(t, A.nappe[monte ? 2 : 3], A.nappe[monte ? 3 : 2], mode === 'course' ? 0.03 * (1 - 0.4 * I) : 0.034);
+    if (dans === 8 && (course ? rang % 4 === 1 : rang % 2 === 1)) {
+      const monte = rang % 4 === 1, v = course ? 0.03 * (1 - 0.4 * I) : 0.034;
+      if (A.appel) { this.joue(M.lointain.de, t, A.appel[0], v * M.lointain.v, -0.6, 6 * PAS); this.joue(M.lointain.de, t + 6 * PAS, A.appel[1], v * M.lointain.v, 0.6, 12 * PAS); }
+      else this.chant(t, A.nappe[monte ? 2 : 3], A.nappe[monte ? 3 : 2], v);
     }
 
+    const phrase = M.phrases[rang % M.phrases.length];
     if (mode === 'menu') {
-      // Au calme : une basse tenue, et les cloches qui chantent une note sur deux.
-      if (dansAccord === 0) this.basse(t, A.basse + 12, 30, 0.06, 0.2);
-      for (const [p, note, long] of PHRASES[rang % PHRASES.length]) if (p === dansAccord && p % 8 === 0) this.cloche(t, note - 12, long + 6, 0.075);
+      // Au calme : une basse tenue, et le thème qui chante une note sur deux.
+      if (dans === 0) this.basse(t, A.basse + 12, 30, 0.06, 0.2);
+      for (const [p, note, long] of phrase) if (p === dans && p % 8 === 0) this.melodie(t, note + (M.melodie ? M.melodie.menu : -12), long + 6, 0.075);
       return;
     }
 
-    const course = mode === 'course';
-    // Les doubles croches impaires traînent d'un rien (21 ms) : l'arpège et les contretemps balancent au lieu de mitrailler.
-    const tb = k % 2 === 1 ? t + PAS * 0.14 : t;
-    // Pied : un coup sourd sur chaque temps. C'est le métronome du joueur.
+    // Les doubles croches impaires traînent d'un rien : l'arpège et les contretemps balancent au lieu de mitrailler.
+    const tb = k % 2 === 1 ? t + PAS * M.balance : t;
+    // Pied : un coup sourd sur chaque temps. C'est le métronome du joueur, dans toutes les mers.
     if (course && k % 4 === 0) {
-      this.pied(t, 0.26 + 0.14 * I, 0.22);
+      this.pied(t, 0.26 + 0.14 * I, M.pied.duree);
       this.pomper(t);
     }
-    // Toutes les huit mesures (un tour de piste, à peu près), la reprise s'annonce : l'eau se retire, trois toms descendent,
+    // Toutes les huit mesures (un tour de piste, à peu près), la reprise s'annonce : l'eau se retire, un roulement descend,
     // puis une vague s'abat sur le premier temps.
     if (course && rang % 4 === 3) {
-      if (dansAccord === 20 && I >= 0.5) { this.aspire(t, 12 * PAS); this.reprise = rang + 1; }
-      if (this.reprise === rang + 1) { if (dansAccord === 28) this.tom(t, 57, 0.13); if (dansAccord === 30) this.tom(t, 54, 0.12); if (dansAccord === 31) this.tom(t, 50, 0.14); }
+      if (dans === 20 && I >= 0.5) { this.aspire(t, 12 * PAS); this.reprise = rang + 1; }
+      if (this.reprise === rang + 1) for (const [p, de, num, v, pan] of M.annonce) if (p === dans) this.frapper(de, t, num, v, pan);
     }
-    if (course && dansAccord === 0 && this.reprise === rang) { this.vague(t); this.reprise = -1; }
+    if (course && dans === 0 && this.reprise === rang) { this.vague(t); this.reprise = -1; }
     // Basse : tenue quand c'est calme, syncopée quand la course s'anime.
-    if (I < 0.42) { if (k === 0 || k === 8) this.basse(t, A.basse + 12, 7, 0.11, I); }
-    else if (BASSE_VIVE.includes(k)) this.basse(t, A.basse + (k === 14 ? 24 : 12), k === 14 ? 2 : 2.6, 0.12, I);
-    // Arpège : croches d'abord, doubles croches quand la chaîne monte, une octave plus haut à pleine intensité.
-    if (I >= 0.28 && (I >= 0.55 || k % 2 === 0)) {
-      const rangArp = I >= 0.55 ? n : n / 2, voix = ARPEGE[rangArp % ARPEGE.length];
-      // Accents : le temps devant, la croche juste derrière, les doubles croches en retrait. Un arpège joué, pas tapé.
-      const accent = k % 4 === 0 ? 1.12 : k % 2 === 0 ? 0.95 : 0.78;
-      this.pince(tb, A.nappe[voix] + (I > 0.82 && rangArp % 4 === 3 ? 24 : 12), (0.095 + 0.06 * I) * accent, rangArp % 2 ? 0.7 : -0.7, I);
+    for (const [p, plus, long] of I < 0.42 ? M.basse.calme : M.basse.vive) {
+      if (p === k) this.basse(t, A.basse + (plus === 'quinte' ? 12 + quinteOuOctave(A) : plus), long, M.basse.v[I < 0.42 ? 0 : 1], I);
     }
-    // Contretemps : un souffle sec entre les temps, puis, très en retrait, sur toutes les doubles croches.
-    if (course && I >= 0.4 && (k % 4 === 2 || (I >= 0.75 && k % 2 === 1))) this.souffleSec(tb, (k % 4 === 2 ? 0.066 : 0.026) * (0.7 + 0.5 * I), k % 4 === 2 ? 0.3 : -0.35);
-    // Dernier tour, ou tout en haut de l'intensité : un claquement sur les temps 2 et 4. La course s'emballe.
-    if (course && (this.dernierTour || I >= 0.9) && (k === 4 || k === 12)) this.claque(t, 0.17);
-    // Cloches : le chant entre quand la chaîne est belle, et reste pour l'arrivée.
-    if (I >= 0.6 || this.dernierTour || mode === 'arrivee') {
+    // Arpège : croches d'abord, doubles croches quand la chaîne monte.
+    const R = M.arpege;
+    if (I >= R.entre && (I >= R.double || k % 2 === 0)) {
+      const rangArp = I >= R.double ? n : n / 2, voix = R.ordre[rangArp % R.ordre.length];
+      // Accents : le temps devant, la croche juste derrière, les doubles croches en retrait. Un arpège joué, pas tapé.
+      const accent = R.accents ? R.accents[rangArp % R.accents.length] : k % 4 === 0 ? 1.12 : k % 2 === 0 ? 0.95 : 0.78, v = (R.v[0] + R.v[1] * I) * accent;
+      if (R.egrene && dans === 0) for (let i = 0; i < 4; i++) this.joue(R.de, t + i * 0.024, A.jeu[i], v * R.egrene, i % 2 ? 0.7 : -0.7);
+      else if (R.de) this.joue(R.de, tb, A.jeu[voix], v, rangArp % 2 ? 1 : -1);
+      else this.pince(tb, A.nappe[voix] + (I > 0.82 && rangArp % 4 === 3 ? 24 : 12), v, rangArp % 2 ? 0.7 : -0.7, I); // au récif, une octave plus haut à pleine intensité
+    }
+    // Percussions : les grilles de la partition. Celles du dernier tour entrent aussi tout en haut de l'intensité : la course s'emballe.
+    if (course) for (const p of M.percussions) {
+      if (I < p.des || (p.dernier && !this.dernierTour && I < 0.9)) continue;
+      const a = ACCENT[p.pas[n % p.pas.length]];
+      if (a) this.frapper(p.de, tb, p.n, p.v * a * (p.fixe ? 1 : 0.7 + 0.5 * I), p.pan);
+    }
+    // Le thème de Nao : il entre quand la chaîne est belle, et reste pour l'arrivée.
+    if (I >= (M.melodie ? M.melodie.des : 0.6) || this.dernierTour || mode === 'arrivee') {
       // Au dernier tour, tout en haut de l'intensité et à l'arrivée, une seconde voix double le chant, plus bas et plus loin.
       const deux = this.dernierTour || I >= 0.85 || mode === 'arrivee';
-      for (const [p, note, long] of PHRASES[rang % PHRASES.length]) {
-        if (p !== dansAccord) continue;
-        this.cloche(t, note, long, mode === 'arrivee' ? 0.095 : 0.115);
-        if (deux) this.cloche(t + 0.012, deuxCransSous(note), long, 0.045);
+      for (const [p, note, long] of phrase) {
+        if (p !== dans) continue;
+        this.melodie(t, note, long, mode === 'arrivee' ? 0.095 : 0.115);
+        if (deux) this.melodie(t + 0.012, sous(note, M.crans, M.mode), long, 0.045, true);
       }
     }
   }
@@ -422,27 +465,57 @@ export class Sons {
   /** Sous chaque coup de pied, la nappe, la note du fond et la salle s'effacent un instant puis reviennent : le coup passe
       net, et tout le mixage respire avec le rythme. */
   pomper(t) {
-    for (const [g, creux, plein] of [[this.nappe.gain, 0.58, 1], [this.subPompe.gain, 0.2, 1], [this.retour.gain, 0.66, 0.94]]) {
+    const S = this.couleur.salle;
+    for (const [g, creux, plein] of [[this.nappe.gain, 0.58, 1], [this.subPompe.gain, 0.2, 1], [this.retour.gain, S.creux, S.retour]]) {
       g.setTargetAtTime(creux, t, 0.005); g.setTargetAtTime(plein, t + 0.04, 0.1);
     }
   }
 
   // ------------------------------------------------------------------ les instruments
+  /** Joue une note d'un instrument de la mer. midi : la note (ou le rang, pour une percussion) ; pan : de −1 à 1 ; duree : en
+      secondes, pour un instrument qu'on tient (une voix, une flûte) ; 0 laisse la note s'éteindre d'elle-même ; allure : 1, ou un
+      rien de plus ou de moins pour qu'un coup ne ressemble jamais tout à fait au précédent. */
+  joue(nom, t, midi, v, pan = 0, duree = 0, allure = 1) {
+    const b = this.banc[nom];
+    if (!b || b.reste) return;
+    let pres = b.notes[0];
+    for (const x of b.notes) if (Math.abs(x[0] - midi) < Math.abs(pres[0] - midi)) pres = x;
+    const c = this.ctx, s = c.createBufferSource(), g = this.gain(v), ou = Math.round(pan * 4);
+    if (!b.places.has(ou)) { const p = this.cote(ou / 4 * b.large); p.connect(b.somme); b.places.set(ou, p); }
+    s.buffer = pres[1]; if (midi !== pres[0] || allure !== 1) s.playbackRate.value = allure * Math.pow(2, (midi - pres[0]) / 12);
+    s.connect(g); g.connect(b.places.get(ou)); s.start(t);
+    if (duree) { g.gain.setValueAtTime(v, t + duree); g.gain.setTargetAtTime(0, t + duree, b.fin); s.stop(t + duree + b.fin * 7); }
+  }
+  /** Frappe un instrument par son nom : ceux du moteur (tom, souffle, claque) ou ceux de la mer. */
+  frapper(de, t, n, v, pan = 0) {
+    if (de === 'tom') this.tom(t, n, v); else if (de === 'souffle') this.souffleSec(t, v, pan); else if (de === 'claque') this.claque(t, v);
+    else this.joue(de, t, n, v * (0.9 + 0.2 * Math.random()), pan, 0, 0.98 + 0.04 * Math.random());
+  }
+  /** La voix qui porte le thème de Nao : des cloches au récif, l'instrument du lieu ailleurs. long : en pas ; loin : la seconde voix. */
+  melodie(t, midi, long, v, loin = false) {
+    const C = this.couleur.melodie;
+    if (!C) { this.cloche(t, midi, long, v); return; }
+    // Une voix ou une flûte met un instant à s'ouvrir : elle part un souffle en avance pour que sa note tombe sur le temps.
+    this.joue(C.de, C.avance ? Math.max(this.ctx.currentTime, t - C.avance) : t, midi, v * C.v, loin ? 0.75 : 0, C.tenue * long * PAS);
+    if (C.pointe && !loin) this.joue(C.pointe.de, t, midi + C.pointe.plus, v * C.pointe.v, -0.5); // un point de lumière sur chaque attaque
+  }
+
   pied(t, v, duree) {
-    const c = this.ctx, o = c.createOscillator(), g = this.gain(0.0001);
-    o.frequency.setValueAtTime(135, t); o.frequency.exponentialRampToValueAtTime(46, t + 0.1);
+    const c = this.ctx, P = this.couleur.pied, o = c.createOscillator(), g = this.gain(0.0001);
+    if (P.corps) this.joue(P.corps[0], t, P.corps[1], v * P.corps[2]);
+    o.frequency.setValueAtTime(P.de, t); o.frequency.exponentialRampToValueAtTime(P.a, t + P.chute);
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + duree);
     o.connect(g); g.connect(this.musique); o.start(t); o.stop(t + duree + 0.02);
     // Un « toc » plus haut : le haut-parleur d'un téléphone ne rend pas le grave, le rythme doit s'y entendre quand même.
     const o2 = c.createOscillator(), g2 = this.gain(0.0001);
-    o2.type = 'triangle'; o2.frequency.setValueAtTime(420, t); o2.frequency.exponentialRampToValueAtTime(170, t + 0.05);
-    g2.gain.setValueAtTime(0.0001, t); g2.gain.linearRampToValueAtTime(v * 0.3, t + 0.003); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+    o2.type = 'triangle'; o2.frequency.setValueAtTime(P.tocDe, t); o2.frequency.exponentialRampToValueAtTime(P.tocA, t + 0.05);
+    g2.gain.setValueAtTime(0.0001, t); g2.gain.linearRampToValueAtTime(v * P.toc, t + 0.003); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
     o2.connect(g2); g2.connect(this.musique); o2.start(t); o2.stop(t + 0.1);
   }
 
   /** long : durée en pas. La seconde voix, une octave plus haut, la rend audible sur un petit haut-parleur. */
   basse(t, midi, long, v, I) {
-    const c = this.ctx, f = hz(midi), duree = long * PAS, o1 = c.createOscillator(), o2 = c.createOscillator(), fl = this.filtre('lowpass', 380 + 700 * I, 1.1), g = this.gain(0.0001), g2 = this.gain(0.5);
+    const B = this.couleur.basse, c = this.ctx, f = hz(midi), duree = long * PAS, o1 = c.createOscillator(), o2 = c.createOscillator(), fl = this.filtre('lowpass', B.filtre[0] + B.filtre[1] * I, 1.1), g = this.gain(0.0001), g2 = this.gain(B.grain);
     o1.type = 'triangle'; o1.frequency.value = f; o2.type = 'sawtooth'; o2.frequency.value = f * 2;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.01); g.gain.setTargetAtTime(v * 0.6, t + 0.02, duree * 0.3); g.gain.setTargetAtTime(0.0001, t + duree * 0.85, 0.04);
     o1.connect(g); o2.connect(g2); g2.connect(fl); fl.connect(g); g.connect(this.musique);
@@ -517,11 +590,17 @@ export class Sons {
     o.frequency.setValueAtTime(84, t); o.frequency.exponentialRampToValueAtTime(37, t + 0.5);
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.26, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
     o.connect(g); g.connect(this.musique); o.start(t); o.stop(t + 1.15);
+    this.signature(t);
+    const V = this.couleur.vague;
+    if (!V.ecume) return;
     const s = c.createBufferSource(), f = this.filtre('highpass', 5200), ge = this.gain(0.0001), r = this.gain(0.6);
     s.buffer = this.bruit; s.loop = true;
-    ge.gain.setValueAtTime(0.0001, t); ge.gain.linearRampToValueAtTime(0.05, t + 0.008); ge.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
+    ge.gain.setValueAtTime(0.0001, t); ge.gain.linearRampToValueAtTime(0.05 * V.ecume, t + 0.008); ge.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
     s.connect(f); f.connect(ge); ge.connect(this.musique); ge.connect(r); r.connect(this.salle); s.start(t); s.stop(t + 1.75);
   }
+
+  /** La signature de la mer : une guirlande de célesta, des éclats de glace, une poignée de graines, un gong. Rien au récif. */
+  signature(t) { for (const [apres, de, num, v, pan] of this.couleur.vague.plus) this.joue(de, t + apres, num, v, pan); }
 
   claque(t, v) {
     const c = this.ctx, s = c.createBufferSource(), f = this.filtre('bandpass', 1750, 0.9), g = this.gain(0.0001), r = this.gain(0.5);
@@ -550,45 +629,63 @@ export class Sons {
     s.buffer = buf; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = volume;
     s.connect(f); f.connect(g); g.connect(this.effets); s.start();
   }
+  /** L'accord qui sonne à cet instant, dans les mers où l'harmonie voyage loin de la gamme. Rien au récif, ni sous le thème
+      enregistré du menu : les notes y restent comme elles sont écrites. */
+  accordDuMoment() {
+    const M = this.couleur;
+    if (!M.suitAccord || !this.actif || this.themeJoue) return null;
+    const pas = Math.max(0, Math.round((this.pas + (this.ctx.currentTime - this.tPas) / PAS) / 4) * 4);
+    return M.accords[Math.floor(pas / 32) % M.accords.length].nappe;
+  }
+  /** La note du joueur, prise dans cet accord. */
+  accorder(f) { const A = this.accordDuMoment(); return A ? dansAccord(f, A) : f; }
+  /** Un petit motif qui monte, pris dans cet accord lui aussi : il ne frotte jamais contre la musique. */
+  motif(notes) { const A = this.accordDuMoment(); return A ? gravir(notes, A) : notes; }
   battement(q, chaine) {
     this.souffle(0.16, SOUFFLE_NAGE, q === 2 ? 1500 : 850);
     if (q === 0) { this.note(150, 0.16, 0.08, 'triangle', -40); return; }
     this.caler();
-    const f = GAMME[Math.min(chaine, GAMME.length - 1)];
+    const G = this.couleur.effets.gamme, f = this.accorder(G[Math.min(chaine, G.length - 1)]);
     this.note(f, q === 2 ? 0.42 : 0.25, q === 2 ? 0.1 : 0.065, 'triangle');
     if (q === 2) this.note(f * 2, 0.3, 0.032);
   }
   /** Petit « tic » à l'instant idéal du prochain battement : le rythme s'entend autant qu'il se voit. */
   guide(dans) {
     if (this.tic) { try { this.tic.stop(); } catch (_) { /* déjà joué */ } }
-    this.tic = dans > 0.05 ? this.note(1320, 0.04, 0.03, 'sine', 0, dans) : null;
+    this.tic = dans > 0.05 ? this.note(this.couleur.effets.tic, 0.04, 0.03, 'sine', 0, dans) : null;
   }
   touche() { this.note(520, 0.07, 0.05, 'sine', 420); } // petite bulle sous le doigt, pour chaque bouton
-  anneau() { this.note(659.26, 0.12, 0.08); this.note(987.77, 0.18, 0.07, 'sine', 0, 0.07); }
+  anneau() { const [a, b] = this.motif(this.couleur.effets.anneau); this.note(a, 0.12, 0.08); this.note(b, 0.18, 0.07, 'sine', 0, 0.07); }
   plouf() { this.souffle(0.5, 0.32, 1800); }
-  /** Le décompte tient la dominante (la) ; le « GO » tombe sur la tonique (ré) : la tension se résout au départ. */
-  bip(haut) { if (haut) { this.note(587.33, 0.6, 0.11, 'triangle'); this.note(1174.66, 0.5, 0.07); } else this.note(440, 0.16, 0.12, 'triangle'); }
+  /** Le décompte tient la dominante ; le « GO » tombe sur la tonique : la tension se résout au départ. */
+  bip(haut) { const [a, b, c] = this.couleur.effets.bip; if (haut) { this.note(b, 0.6, 0.11, 'triangle'); this.note(c, 0.5, 0.07); } else this.note(a, 0.16, 0.12, 'triangle'); }
+  medaille(rang) { this.note(this.motif(this.couleur.effets.medailles)[rang], 0.25, 0.1, 'triangle'); }
   choc() { this.note(110, 0.25, 0.16, 'sawtooth', -60); this.chute(); }
   // Une perle : un tintement clair qui monte la gamme à chaque perle du tour. Une veine : un souffle qui s'ouvre.
-  perle(rang) { const f = PERLES[Math.min(PERLES.length - 1, rang)]; this.note(f, 0.16, 0.09, 'triangle'); this.note(f * 1.5, 0.28, 0.07, 'sine', 0, 0.06); this.note(f * 2, 0.34, 0.045, 'sine', 0, 0.12); }
-  veine() { this.souffle(0.9, 0.2, 3200); this.note(329.63, 0.5, 0.05, 'sine', 330); }
+  perle(rang) { const P = this.couleur.effets.perles, f = P[Math.min(P.length - 1, rang)]; this.note(f, 0.16, 0.09, 'triangle'); this.note(f * 1.5, 0.28, 0.07, 'sine', 0, 0.06); this.note(f * 2, 0.34, 0.045, 'sine', 0, 0.12); }
+  veine() { const [f, monte] = this.couleur.effets.veine, n = this.accorder(f); this.souffle(0.9, 0.2, 3200); this.note(n, 0.5, 0.05, 'sine', monte * n / f); }
   derape() { this.souffle(0.4, 0.11, 2300); }
-  secret() { [587.33, 739.99, 880, 1174.66, 1479.98].forEach((f, i) => this.note(f, 0.36, 0.08, 'triangle', 0, i * 0.075)); }
+  secret() { this.motif([587.33, 739.99, 880, 1174.66, 1479.98]).forEach((f, i) => this.note(f, 0.36, 0.08, 'triangle', 0, i * 0.075)); }
   // Le requin : deux notes graves qui montent quand il arrive, un claquement sourd s'il mord, un souffle qui file si on l'esquive.
   requin() { [82, 87, 82, 87].forEach((f, i) => this.note(f, 0.34, 0.18, 'sawtooth', 0, i * 0.3)); }
   morsure() { this.note(140, 0.32, 0.2, 'sawtooth', -100); this.note(70, 0.4, 0.18, 'square', -30, 0.04); this.souffle(0.35, 0.36, 900); this.chute(); }
-  esquive(parfaite) { this.souffle(0.45, 0.28, 2600); (parfaite ? [659.26, 880, 1318.51] : [659.26, 880]).forEach((f, i) => this.note(f, 0.22, 0.09, 'triangle', 0, i * 0.07)); }
+  esquive(parfaite) { this.souffle(0.45, 0.28, 2600); this.motif(this.couleur.effets.esquive).slice(0, parfaite ? 3 : 2).forEach((f, i) => this.note(f, 0.22, 0.09, 'triangle', 0, i * 0.07)); }
   coeur() { this.note(62, 0.16, 0.2); this.note(55, 0.2, 0.16, 'sine', 0, 0.2); }
   /** Un tour bouclé : trois notes. À l'entrée du dernier tour, la phrase monte d'une octave et une cymbale s'ouvre. */
   tour(dernier) {
-    [587.33, 739.99, 880].forEach((f, i) => this.note(f, 0.22, 0.09, 'triangle', 0, i * 0.09));
-    if (dernier) { [1174.66, 1479.98, 1760].forEach((f, i) => this.note(f, 0.3, 0.06, 'sine', 0, 0.27 + i * 0.09)); this.ecume(0.09, 1.2); }
+    const M = this.motif([587.33, 739.99, 880, 1174.66, 1479.98, 1760]);
+    M.slice(0, 3).forEach((f, i) => this.note(f, 0.22, 0.09, 'triangle', 0, i * 0.09));
+    if (dernier) { M.slice(3).forEach((f, i) => this.note(f, 0.3, 0.06, 'sine', 0, 0.27 + i * 0.09)); this.ecume(0.09, 1.2); }
   }
-  /** La ligne d'arrivée : l'accord de ré s'ouvre en éventail, sur une grande cymbale d'écume. */
+  /** La ligne d'arrivée : l'accord du lieu s'ouvre en éventail, sur une grande cymbale d'écume. */
   arrivee() {
     if (!this.actif) return;
-    const t = this.ctx.currentTime + 0.02;
-    [62, 66, 69, 74, 76, 81].forEach((n, i) => this.cloche(t + i * 0.07, n, 10, 0.07));
+    const t = this.ctx.currentTime + 0.02, M = this.couleur, F = M.fete;
+    if (F) { // la mesure repart du premier accord : la ligne se franchit toujours sur la tonique
+      this.tPas = t; this.pas = 0; this.reprise = -1;
+      M.effets.arrivee.forEach((n, i) => this.joue(F.de, t + i * 0.07, n, 0.07 * F.v, i % 2 ? 0.75 : -0.75));
+      if (F.plus) this.joue(F.plus[0], t, F.plus[1], F.plus[2]);
+    } else M.effets.arrivee.forEach((n, i) => this.cloche(t + i * 0.07, n, 10, 0.07));
     this.pied(t, 0.65, 0.6); this.ecume(0.14, 2.2);
   }
   ecume(v, duree) {
@@ -598,5 +695,5 @@ export class Sons {
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + duree);
     s.connect(f); f.connect(g); g.connect(this.effets); s.start(t); s.stop(t + duree + 0.05);
   }
-  reussi() { [587.33, 739.99, 880, 1174.66].forEach((f, i) => this.note(f, 0.32, 0.09, 'triangle', 0, i * 0.11)); }
+  reussi() { this.motif([587.33, 739.99, 880, 1174.66]).forEach((f, i) => this.note(f, 0.32, 0.09, 'triangle', 0, i * 0.11)); }
 }

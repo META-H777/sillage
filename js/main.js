@@ -179,7 +179,7 @@ class Partie {
     this.commandes = new Commandes(el.zone);
     this.requinAvant = null; this.traqueAvant = null; this.danger = 0; this.secousse = 0;
     this.creaturesVues = {}; // combien de fois chaque créature a été croisée : les trois premières fois, l'alerte dit quoi faire
-    this.sons = new Sons({ muet: MUET, sourd: SOURD, lire: () => memoire(CLE_SON), ecrire: (v) => memoire(CLE_SON, v), theme: './musique/menu.mp3' });
+    this.sons = new Sons({ muet: MUET, sourd: SOURD, lire: () => memoire(CLE_SON), ecrire: (v) => memoire(CLE_SON, v), theme: './musique/menu.mp3', mer: this.mer.id });
     document.addEventListener('pointerdown', () => this.sons.geste(), { passive: true }); // le thème du menu ne peut démarrer que sous le doigt
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
     this.ecran = 'titre';        // titre, lagon, garage, jeu
@@ -254,9 +254,10 @@ class Partie {
   /** Les mers ouvertes en ce moment. */
   mersOuvertes() { return MERS.filter((m) => this.odyssee.ouverte(m.id)); }
 
-  /** Tout ce qui dépend de la mer, côté jeu : le circuit, son pilote, son prédateur, le record, le fantôme et les rivaux. */
+  /** Tout ce qui dépend de la mer, côté jeu : le circuit, son pilote, son prédateur, le record, le fantôme, les rivaux, la musique. */
   installerMer() {
     const id = this.mer.id;
+    if (this.sons) this.sons.mer(id);
     this.tours = choisirCircuit(circuitDe(id)).tours;
     this.piste = new Piste();
     this.pilote = new Pilote(this.moteur, this.piste);
@@ -1690,7 +1691,7 @@ class Partie {
     while (f.medaillesVues < f.total && t >= 1.9 + 0.3 * f.medaillesVues) {
       const md = el.podium.children[f.medaillesVues];
       if (md) md.classList.add('gagnee', 'tampon');
-      if (!f.passe) { this.sons.note([659, 784, 988][f.medaillesVues], 0.25, 0.1, 'triangle'); vibrer(18); }
+      if (!f.passe) { this.sons.medaille(f.medaillesVues); vibrer(18); }
       f.medaillesVues++;
     }
     // Les coquillages se comptent, avec un petit tintement.
