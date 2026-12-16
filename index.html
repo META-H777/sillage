@@ -69,11 +69,16 @@
   #defi-suivi[data-etat="fait"]::before { content: ""; }
   #defi-suivi[data-etat="rate"] { color: var(--corail); }
   #chrono { font-size: clamp(26px, 6.6vmin, 52px); font-weight: 700; line-height: 1; }
-  #passage { font-size: clamp(14px, 3.4vmin, 26px); color: var(--or); opacity: 0; transition: opacity 0.3s; }
+  #passage { font-size: clamp(14px, 3.4vmin, 26px); color: var(--or); text-align: center; opacity: 0; transition: opacity 0.3s; }
+  @media (max-aspect-ratio: 6/5) { .coin.g:has(#sonar:not([hidden])) ~ .coin.c #passage { max-width: 37vw; } } /* téléphone debout : le message reste à côté du sonar */
   /* Les trois tours en une barre : le remplissage est Nao, le point bleu est le fantôme du record. */
   #barre-tours { position: relative; display: flex; gap: 4px; width: clamp(150px, 30vw, 250px); height: 7px; margin-top: 6px; }
   #barre-tours i { flex: 1; border-radius: 4px; background: rgba(4, 35, 63, 0.55); box-shadow: inset 0 0 0 1px rgba(170, 243, 255, 0.5); overflow: hidden; }
   #barre-tours i b { display: block; height: 100%; background: linear-gradient(90deg, var(--lagon), var(--ecume)); transform: scaleX(0); transform-origin: left; }
+  /* Chasse aux perles et Traque : la barre ne compte plus les tours mais les trois médailles, l'une après l'autre. */
+  #barre-tours[data-genre="medailles"] i:nth-of-type(1) b { background: linear-gradient(90deg, #b9703a, #e9a56a); }
+  #barre-tours[data-genre="medailles"] i:nth-of-type(2) b { background: linear-gradient(90deg, #a9bcc8, #f0f7fb); }
+  #barre-tours[data-genre="medailles"] i:nth-of-type(3) b { background: linear-gradient(90deg, #f5b93f, #ffe89a); }
   #barre-fantome { position: absolute; top: 50%; left: 0; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; background: #7cecff; border: 2px solid var(--encre); box-shadow: 0 0 8px #7cecff; }
   /* L'écart avec le fantôme, en direct : vert d'eau quand on est devant, corail quand on est derrière. */
   #ecart { min-height: 1.2em; margin-top: 3px; font-size: clamp(15px, 3.8vmin, 26px); font-weight: 700; opacity: 0; transition: opacity 0.3s; }
@@ -87,6 +92,11 @@
   .petit[aria-pressed="true"] { background: linear-gradient(180deg, #a5f4fb, var(--lagon)); color: var(--encre); border-color: #d6fbff; text-shadow: none; }
 
   #danger { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(255, 40, 40, 0) 40%, rgba(255, 46, 46, 0.38) 78%, rgba(255, 40, 40, 0.8) 100%); }
+  /* Le sonar de Nao (Traque) : la page ne dessine que l'anneau ; ce qu'on voit dedans vient du jeu (js/rendu.js, dessinerSonar). */
+  #sonar { width: clamp(84px, 25vmin, 150px); aspect-ratio: 1; margin-top: 8px; border-radius: 50%; border: 3px solid var(--lagon); box-shadow: 0 0 0 2px rgba(4, 35, 63, 0.55), 0 0 14px rgba(124, 236, 255, 0.45), inset 0 0 12px rgba(4, 35, 63, 0.7); transition: border-color 0.3s; }
+  #sonar[data-etat="pres"] { border-color: var(--or); box-shadow: 0 0 0 2px rgba(4, 35, 63, 0.55), 0 0 16px rgba(255, 210, 94, 0.6), inset 0 0 12px rgba(4, 35, 63, 0.7); }
+  #sonar[data-etat="danger"] { border-color: #ff4b4b; box-shadow: 0 0 0 2px rgba(4, 35, 63, 0.55), 0 0 22px rgba(255, 60, 60, 0.9), inset 0 0 12px rgba(80, 10, 10, 0.7); animation: sonar 0.32s ease-in-out infinite alternate; }
+  @keyframes sonar { from { outline: 0 solid rgba(255, 75, 75, 0.7); } to { outline: 5px solid rgba(255, 75, 75, 0); } }
   #repere-requin { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; will-change: transform; font: 700 clamp(11px, 2.6vmin, 15px) var(--police); color: #fff; text-shadow: 0 1px 3px rgba(60, 0, 0, 0.8); }
   #repere-requin b { width: clamp(16px, 4.4vmin, 26px); aspect-ratio: 1; transform: rotate(45deg); border: 3px solid #ff4b4b; border-radius: 4px; background: rgba(255, 60, 60, 0.22); box-shadow: 0 0 12px rgba(255, 60, 60, 0.8); order: 2; margin-top: 4px; }
   #repere-requin[data-charge="1"] b { background: #ff4b4b; animation: repere 0.28s linear infinite alternate; }
@@ -181,13 +191,13 @@
   #lagon { display: grid; grid-template: "logo bourse" auto ". ." 1fr "onglets course" auto / 1fr auto; gap: 12px; align-items: end; overflow: hidden;
     background: linear-gradient(180deg, rgba(4, 35, 63, 0.5) 0%, rgba(4, 35, 63, 0) 26%, rgba(4, 35, 63, 0) 58%, rgba(4, 35, 63, 0.62) 100%); }
   #lagon-logo { grid-area: logo; align-self: start; display: flex; flex-direction: column; gap: 2px; }
-  #lagon-logo .sous-titre { font-size: clamp(12px, 2.8vmin, 16px); }
+  #lagon-logo .sous-titre { font-size: clamp(12px, 2.8vmin, 16px); text-shadow: 0 1px 4px rgba(4, 35, 63, 0.9), 0 0 10px rgba(4, 35, 63, 0.55); }
   #onglets { grid-area: onglets; display: flex; gap: clamp(8px, 2vmin, 14px); }
   .onglet { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: clamp(64px, 17vmin, 86px); aspect-ratio: 1; padding: 0; color: var(--ecume); font: 600 clamp(11px, 2.5vmin, 14px) var(--police); cursor: pointer; border-radius: 20px; }
   .onglet svg { width: 42%; height: 42%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .onglet[data-bientot] { color: rgba(242, 252, 255, 0.78); }
   .onglet[data-bientot]::after { content: "Bientôt"; position: absolute; top: -8px; right: -6px; font-size: 10px; font-weight: 700; background: var(--or); color: var(--encre); padding: 2px 7px; border-radius: 999px; text-shadow: none; }
-  #course { grid-area: course; width: min(310px, 46vw); padding: clamp(12px, 3vmin, 18px); display: flex; flex-direction: column; gap: clamp(4px, 1.4vmin, 9px); }
+  #course { grid-area: course; background: linear-gradient(180deg, rgba(12, 74, 122, 0.66), rgba(6, 46, 88, 0.78)); /* plus dense que les autres verres : les petits textes doivent se lire aussi devant la glace */ width: min(310px, 46vw); padding: clamp(12px, 3vmin, 18px); display: flex; flex-direction: column; gap: clamp(4px, 1.4vmin, 9px); }
   .etiquette { font-size: clamp(10px, 2.3vmin, 13px); letter-spacing: 0.12em; text-transform: uppercase; color: var(--lagon); }
   #course h3 { margin: 0; font-size: clamp(18px, 4.8vmin, 26px); font-weight: 700; line-height: 1.05; }
   #palmares, #lagon-objectif { margin: 0; font-size: clamp(12px, 2.9vmin, 16px); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -198,6 +208,31 @@
   #lagon-medailles i.argent { background: #d5e3ec; border: 2px solid #fff; }
   #lagon-medailles i.or { background: var(--or); border: 2px solid #fff0b8; }
   #course .gros { align-self: stretch; margin-top: 4px; }
+  /* L'Odyssée : la mer où l'on est, ses quatre épreuves (trois médailles chacune), et la porte de la carte des mers. */
+  #ouvrir-carte { display: flex; align-items: center; justify-content: space-between; gap: 8px; align-self: stretch; min-height: 30px; padding: 0; background: none; border: 0; color: var(--ecume); font: inherit; text-shadow: inherit; cursor: pointer; text-align: left; }
+  #ouvrir-carte .mer-lien { flex: none; font: 700 clamp(11px, 2.5vmin, 14px) var(--police); color: var(--encre); background: var(--lagon); border-radius: 999px; padding: 4px 11px; text-shadow: none; }
+  #ouvrir-carte:focus-visible, .epreuve:focus-visible { outline: 3px solid var(--or); outline-offset: 2px; }
+  #epreuves { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; align-self: stretch; }
+  .epreuve { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 5px 2px 5px; color: var(--ecume); font: 600 clamp(11px, 2.5vmin, 14px) var(--police); text-shadow: inherit;
+    background: rgba(4, 35, 63, 0.38); border: 1.5px solid rgba(170, 243, 255, 0.4); border-radius: 12px; cursor: pointer; }
+  .epreuve[aria-selected="true"] { border-color: var(--or); background: rgba(255, 210, 94, 0.18); box-shadow: 0 0 0 2px rgba(255, 210, 94, 0.5); }
+  .points { display: flex; gap: 3px; }
+  .points i { width: 7px; height: 7px; border-radius: 50%; background: rgba(242, 252, 255, 0.24); }
+  .points i.bronze { background: #e39a5b; }
+  .points i.argent { background: #e6f0f6; }
+  .points i.or { background: var(--or); }
+  #palmares-ligne { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+  /* Téléphone tenu en paysage : la carte de course prend toute la hauteur à droite, la bourse passe à côté du titre. */
+  @media (min-aspect-ratio: 6/5) and (max-height: 470px) {
+    #lagon { grid-template: "logo bourse course" auto ". . course" 1fr "onglets onglets course" auto / auto 1fr auto; }
+    #lagon .bourse { justify-self: start; }
+    #course { align-self: end; max-height: 100%; overflow: auto; gap: 4px; padding: 10px 12px; }
+    #course h3 { font-size: clamp(17px, 5.2vmin, 22px); }
+    #course .gros { margin-top: 2px; padding-top: 8px; padding-bottom: 8px; min-height: 44px; }
+    /* Les réglages tiennent sur deux colonnes : rien ne dépasse d'un petit téléphone couché. */
+    #reglages .carte { display: grid; grid-template-columns: 1fr 1fr; width: min(560px, 100%); gap: 8px; padding: 12px 14px; }
+    #reglages .carte > h2, #reglages .carte > .lien, #reglages .carte > #tout-ouvrir { grid-column: 1 / -1; }
+  }
   @media (max-aspect-ratio: 6/5) {
     #lagon { grid-template: "logo" auto "." 1fr "course" auto "onglets" auto / 1fr; justify-items: center; }
     #lagon-logo { align-items: center; }
@@ -212,28 +247,47 @@
   #lagon .bourse { grid-area: bourse; justify-self: end; align-self: start; }
   .onglet.neuf::after { content: ""; position: absolute; top: -5px; right: -5px; width: 15px; height: 15px; border-radius: 50%; background: var(--corail); border: 2px solid var(--ecume); }
 
-  /* Le Garage : Nao à gauche, la vitrine de verre à droite (en portrait : Nao en haut, la vitrine en bas). */
-  #garage { display: grid; grid-template: "haut haut" auto ". vitrine" 1fr / 1fr auto; gap: 10px; align-items: end; overflow: hidden;
+  /* Le Garage : Nao à gauche, la vitrine de verre à droite sur toute la hauteur (en portrait : Nao en haut, la vitrine en bas).
+     La vitrine ne sort jamais de l'écran : c'est l'étal qui défile ; les rayons, la fiche et le bouton restent en place. */
+  #garage { display: grid; grid-template: "haut vitrine" auto ". vitrine" minmax(0, 1fr) / minmax(0, 1fr) auto; gap: 10px; align-items: end; overflow: hidden;
     background: linear-gradient(180deg, rgba(4, 35, 63, 0.5) 0%, rgba(4, 35, 63, 0) 24%); }
-  #garage-haut { grid-area: haut; display: flex; align-items: center; gap: 12px; }
+  #garage-haut { grid-area: haut; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
   #garage-haut h2 { flex: 1; font-size: clamp(22px, 6.4vmin, 36px); color: var(--ecume); text-shadow: 0 3px 0 rgba(4, 35, 63, 0.55); }
-  #vitrine { grid-area: vitrine; width: min(350px, 46vw); padding: clamp(10px, 2.4vmin, 14px); display: flex; flex-direction: column; gap: clamp(6px, 1.6vmin, 10px); }
-  #rayons { display: flex; gap: 8px; }
+  #vitrine { grid-area: vitrine; width: min(350px, 46vw); max-height: 100%; min-height: 0; padding: clamp(10px, 2.4vmin, 14px); display: flex; flex-direction: column; gap: clamp(6px, 1.6vmin, 10px); }
+  #rayons { flex: none; display: flex; gap: 8px; }
   #rayons .petit { flex: 1; min-height: 38px; padding: 4px 10px; }
-  #etal { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(6px, 1.4vmin, 8px); }
-  .tuile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 2px 5px; min-height: 48px; color: var(--ecume); font: 600 clamp(10px, 2.4vmin, 13px) var(--police); line-height: 1.15;
+  /* L'étal défile du doigt. Ses marges rentrées laissent la place au halo de la tuile choisie et à la coche ; le bas s'estompe : il y a une suite. */
+  #etal { flex: 0 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: clamp(6px, 1.4vmin, 8px);
+    margin: -6px -8px; padding: 8px 8px 14px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+    scrollbar-width: thin; scrollbar-color: rgba(170, 243, 255, 0.5) transparent;
+    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent); }
+  .tuile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 7px 2px 5px; min-height: 48px; color: var(--ecume); font: 600 clamp(10px, 2.4vmin, 13px) var(--police); line-height: 1.15;
     background: rgba(4, 35, 63, 0.38); border: 1.5px solid rgba(170, 243, 255, 0.4); border-radius: 14px; cursor: pointer; }
   .tuile[aria-pressed="true"] { border-color: var(--or); background: rgba(255, 210, 94, 0.16); box-shadow: 0 0 0 2px rgba(255, 210, 94, 0.55), 0 0 16px rgba(255, 210, 94, 0.5); }
+  .tuile:focus-visible { outline: 3px solid var(--or); outline-offset: 2px; }
   .tuile .pastille { width: clamp(26px, 7.4vmin, 36px); aspect-ratio: 1; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 2px 5px rgba(4, 35, 63, 0.5); }
   .tuile .prix { display: inline-flex; align-items: center; gap: 2px; color: var(--or); font-variant-numeric: tabular-nums; }
   .tuile .prix.acquis { color: var(--lagon); }
+  .tuile .prix.merite { color: var(--ecume); opacity: 0.85; } /* « À mériter » : ça se gagne au palmarès, ça ne s'achète pas */
   .tuile.portee::after { content: "✓"; position: absolute; top: -6px; right: -4px; width: 19px; height: 19px; border-radius: 50%; background: var(--or); color: var(--encre); font-size: 12px; line-height: 19px; text-shadow: none; }
-  #fiche { display: flex; flex-direction: column; gap: 1px; min-height: 2.9em; font-size: clamp(12px, 2.8vmin, 15px); font-weight: 500; line-height: 1.25; }
+  /* La rareté : la couleur du liseré de la pastille (et son halo, de plus en plus vif), et l'étiquette à côté du nom dans la fiche. */
+  #garage [data-rarete="commun"] { --rarete: #d9eef6; --halo: transparent; }
+  #garage [data-rarete="rare"] { --rarete: #6fc3ff; --halo: rgba(111, 195, 255, 0.75); }
+  #garage [data-rarete="epique"] { --rarete: #cf9bff; --halo: rgba(207, 155, 255, 0.85); }
+  #garage [data-rarete="legendaire"] { --rarete: #ffb84d; --halo: rgba(255, 184, 77, 0.95); }
+  #garage .tuile .remise { position: absolute; top: -6px; left: -3px; padding: 1px 6px; border-radius: 999px; background: var(--corail); color: #fff; font: 700 10px var(--police); text-shadow: none; box-shadow: 0 2px 4px rgba(4, 35, 63, 0.45); transform: rotate(-6deg); }
+  #garage .tuile[data-rarete] .pastille { border-color: var(--rarete); box-shadow: 0 0 0 1.5px rgba(4, 35, 63, 0.5), 0 0 9px var(--halo); }
+  #fiche { flex: none; display: flex; flex-direction: column; gap: 1px; min-height: 4em; font-size: clamp(12px, 2.8vmin, 15px); font-weight: 500; line-height: 1.25; }
   #fiche b { font-size: 1.2em; font-weight: 700; color: var(--or); }
-  #garage-action { align-self: stretch; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: clamp(17px, 4.2vmin, 22px); padding: 8px 12px; }
+  #fiche-nom[data-rarete]::after { content: "Commun"; display: inline-block; margin-left: 8px; padding: 0 8px; border: 1.5px solid var(--rarete); border-radius: 999px; color: var(--rarete);
+    font-size: 0.62em; font-weight: 600; line-height: 1.5; letter-spacing: 0.08em; text-transform: uppercase; vertical-align: 0.18em; }
+  #fiche-nom[data-rarete="rare"]::after { content: "Rare"; }
+  #fiche-nom[data-rarete="epique"]::after { content: "Épique"; }
+  #fiche-nom[data-rarete="legendaire"]::after { content: "Légendaire"; }
+  #garage-action { flex: none; align-self: stretch; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: clamp(17px, 4.2vmin, 22px); padding: 8px 12px; }
   @media (max-aspect-ratio: 6/5) {
-    #garage { grid-template: "haut" auto "." 1fr "vitrine" auto / 1fr; }
-    #vitrine { width: 100%; }
+    #garage { grid-template: "haut" auto "." minmax(0, 1fr) "vitrine" auto / minmax(0, 1fr); }
+    #vitrine { width: 100%; max-height: 46vh; } /* Nao garde le haut de l'écran : au-delà, l'étal défile */
     #lagon { grid-template: "logo bourse" auto ". ." 1fr "course course" auto "onglets onglets" auto / 1fr auto; }
     #lagon #lagon-logo { justify-self: start; align-items: flex-start; }
   }
@@ -241,6 +295,42 @@
   #arrivee-gain b { display: inline-flex; align-items: center; gap: 4px; font-size: 1.35em; color: var(--or); font-variant-numeric: tabular-nums; }
   #arrivee .rangee { justify-content: center; }
   #vers-garage { border-color: var(--or); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 14px rgba(255, 210, 94, 0.5); }
+
+  /* La carte des mers : l'Odyssée de Nao, une mer par carte, à faire défiler du doigt. */
+  #carte { flex-direction: column; align-items: stretch; gap: clamp(8px, 2vmin, 14px); background: linear-gradient(180deg, rgba(3, 24, 46, 0.96), rgba(4, 35, 63, 0.93)); z-index: 3; overflow: hidden; }
+  #carte-haut { display: flex; align-items: center; gap: 12px; }
+  #carte-haut h2 { flex: 1; font-size: clamp(20px, 5.6vmin, 36px); color: var(--ecume); text-shadow: 0 3px 0 rgba(4, 35, 63, 0.55); }
+  #carte-compte { display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px 6px 10px; border-radius: 999px; font-size: clamp(14px, 3.4vmin, 19px); font-weight: 700; font-variant-numeric: tabular-nums; }
+  #carte-compte i { width: 0.95em; aspect-ratio: 1; border-radius: 50%; background: var(--or); border: 2px solid #fff0b8; }
+  #carte-mers { scrollbar-width: thin; scrollbar-color: rgba(170, 243, 255, 0.45) transparent; flex: 1; min-height: 0; display: flex; gap: clamp(8px, 2vmin, 14px); align-items: center; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; padding: 4px 4px 8px; -webkit-overflow-scrolling: touch; }
+  .mer-carte { flex: none; width: clamp(196px, 31vw, 270px); scroll-snap-align: center; display: flex; flex-direction: column; gap: clamp(3px, 1vmin, 7px); padding: clamp(8px, 2vmin, 12px); max-height: 100%; }
+  .mer-carte.ici { border-color: var(--or); box-shadow: 0 0 0 2px rgba(255, 210, 94, 0.6), 0 0 22px rgba(255, 210, 94, 0.35); }
+  .mer-vue { position: relative; flex: 0 1 clamp(48px, 24vh, 170px); min-height: 40px; border-radius: 12px; overflow: hidden;
+    background: radial-gradient(circle at 72% 30%, rgba(255, 255, 255, 0.95) 0 6%, rgba(255, 255, 255, 0.28) 7% 12%, transparent 13%),
+      repeating-linear-gradient(180deg, transparent 0 7px, rgba(255, 255, 255, 0.10) 7px 8px) 0 54% / 100% 46% no-repeat,
+      linear-gradient(180deg, var(--c1) 0%, var(--c2) 50%, var(--c3) 54%, var(--c4) 100%); }
+  .mer-numero { position: absolute; top: 6px; left: 7px; font: 700 clamp(11px, 2.5vmin, 13px) var(--police); background: rgba(4, 35, 63, 0.66); padding: 2px 9px; border-radius: 999px; }
+  .mer-cadenas { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 clamp(12px, 2.8vmin, 15px) var(--police); background: rgba(4, 35, 63, 0.28); }
+  .mer-cadenas span { background: rgba(4, 35, 63, 0.8); border: 1.5px solid rgba(242, 252, 255, 0.5); padding: 4px 12px; border-radius: 999px; }
+  .mer-carte.chantier .mer-vue { filter: saturate(0.6); }
+  .mer-carte h3 { margin: 0; font-size: clamp(15px, 3.9vmin, 21px); line-height: 1.1; }
+  .mer-carte p { margin: 0; font-size: clamp(11px, 2.4vmin, 14px); font-weight: 500; line-height: 1.22; opacity: 0.92; }
+  .mer-epreuves { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font: 600 clamp(10px, 2.2vmin, 12px) var(--police); }
+  .mer-epreuves > span { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .mer-carte .mer-etat { color: var(--or); font-weight: 700; opacity: 1; font-variant-numeric: tabular-nums; }
+  .mer-carte .petit { align-self: stretch; min-height: 40px; padding: 6px 12px; }
+  .mer-carte .petit.aller { color: var(--encre); background: linear-gradient(180deg, #ffe89a, var(--or) 55%, #f5b93f); border-color: #fff0b8; text-shadow: none; font-weight: 700; }
+  .mer-carte .petit:disabled { opacity: 0.6; cursor: default; }
+  @media (max-aspect-ratio: 6/5) { .mer-carte { width: min(78vw, 300px); } .mer-vue { flex-basis: clamp(60px, 22vh, 220px); } }
+  /* Le voyage d'une mer à l'autre : le nom de la mer, le temps de bâtir son décor. */
+  #mer-voile { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px; text-align: center; color: var(--ecume);
+    background: linear-gradient(rgba(4, 35, 63, 0.55), rgba(4, 35, 63, 0.82)), linear-gradient(160deg, var(--c1, #04233f), var(--c2, #04233f) 50%, var(--c3, #04233f)); transition: opacity 0.45s ease; }
+  #mer-voile[hidden] { display: none; }
+  #mer-voile.part { opacity: 0; pointer-events: none; }
+  #mer-voile small { letter-spacing: 0.2em; text-transform: uppercase; font-size: clamp(12px, 3vmin, 16px); color: var(--lagon); }
+  #mer-voile b { font-size: clamp(28px, 9vmin, 60px); line-height: 1.05; color: var(--or); text-shadow: 0 3px 0 rgba(4, 35, 63, 0.55); }
+  #mer-voile span { font-size: clamp(13px, 3.2vmin, 18px); font-weight: 500; max-width: 30em; opacity: 0.92; }
+  @media (prefers-reduced-motion: reduce) { #mer-voile { transition: none; } }
 
   /* Panneaux par-dessus le Lagon : réglages, « bientôt », carnet. */
   .voile { justify-content: center; background: rgba(4, 35, 63, 0.66); z-index: 3; }
@@ -317,7 +407,7 @@
   #carnet .petit { width: auto; }
   #carnet-texte { margin: 0; font: 500 clamp(12px, 2.8vmin, 16px)/1.6 var(--police); white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
   #arrivee-detail { margin: 0; font-size: clamp(13px, 3.1vmin, 22px); font-weight: 500; white-space: pre-line; line-height: 1.5; font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible, .logo span, .appel, .bourse.saute, #arrivee, .medaille.tampon { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { #sonar, #souffle[data-etat="alerte"] #jauge, #joy-repos, #rythme .cible, .logo span, .appel, .bourse.saute, #arrivee, .medaille.tampon { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -333,7 +423,7 @@
 <div id="fondu"></div>
 
 <div id="hud" hidden>
-  <div class="coin g"><div id="tour">TOUR 1/3</div><div id="record">Record  -:--.--</div><div id="objectif"></div><div id="defi-suivi"></div></div>
+  <div class="coin g"><div id="tour">TOUR 1/3</div><div id="record">Record  -:--.--</div><div id="objectif"></div><div id="defi-suivi"></div><div id="sonar" aria-hidden="true" data-etat="loin" hidden></div></div>
   <div class="coin c"><div id="chrono">0:00.00</div><div id="barre-tours" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i><span id="barre-fantome" hidden></span></div><div id="ecart" role="status"></div><div id="passage"></div></div>
   <div class="coin d">
     <div id="vitesse">0,0 m/s</div>
@@ -380,7 +470,7 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
   <nav id="onglets" aria-label="Lieux du Lagon">
     <button class="onglet verre" id="ouvrir-garage" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15c3-1.500 5.500-5 7-11 1 5 3 8.500 7 11M3 20c2-1.600 4-1.600 6 0s4 1.600 6 0 4-1.600 6 0"/></svg>Garage</button>
-    <button class="onglet verre" type="button" data-bientot="La Boutique arrive, avec ses offres du jour. En attendant, les robes et les sillages s'achètent au Garage, avec tes coquillages.">
+    <button class="onglet verre" id="ouvrir-boutique" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20c-5 0-8-3-8-7 0-5 4-9 8-9s8 4 8 9c0 4-3 7-8 7zM12 20V4M12 20L6 7M12 20l6-13"/></svg>Boutique</button>
     <button class="onglet verre" id="ouvrir-defi" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4M6 5h11l-2.500 3.500L17 12H6"/></svg>Défis</button>
@@ -388,10 +478,21 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Réglages</button>
   </nav>
   <div id="course" class="verre">
-    <div class="etiquette">Contre-la-montre · 3 tours</div>
-    <h3>Récif du Couchant</h3>
-    <div id="lagon-medailles" aria-hidden="true"><i></i><i></i><i></i></div>
-    <p id="palmares">Aucun record pour l'instant</p>
+    <button id="ouvrir-carte" type="button" aria-label="Carte des mers : changer de mer">
+      <span class="etiquette" id="mer-rang">Mer 1</span><span class="mer-lien">Carte ›</span>
+    </button>
+    <h3 id="mer-nom">Récif du Couchant</h3>
+    <div id="epreuves" role="tablist" aria-label="Épreuves de cette mer">
+      <button class="epreuve" type="button" role="tab" data-epreuve="course" aria-selected="true">Course<span class="points" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button class="epreuve" type="button" role="tab" data-epreuve="duel" aria-selected="false">Duel<span class="points" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button class="epreuve" type="button" role="tab" data-epreuve="perles" aria-selected="false">Perles<span class="points" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button class="epreuve" type="button" role="tab" data-epreuve="traque" aria-selected="false">Traque<span class="points" aria-hidden="true"><i></i><i></i><i></i></span></button>
+    </div>
+    <div class="etiquette" id="epreuve-titre">Contre-la-montre · 3 tours</div>
+    <div id="palmares-ligne">
+      <div id="lagon-medailles" aria-hidden="true"><i></i><i></i><i></i></div>
+      <p id="palmares">Aucun record pour l'instant</p>
+    </div>
     <p id="lagon-objectif"></p>
     <button class="gros" id="jouer" type="button">Jouer</button>
     <div id="duels">
@@ -435,6 +536,7 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
     <button class="petit" id="halo" type="button" aria-pressed="true">Halo lumineux : oui</button>
     <button class="petit" id="revoir" type="button">Réapprendre les gestes</button>
     <button class="petit" id="ouvrir-carnet" type="button">Carnet de test</button>
+    <button class="petit" id="tout-ouvrir" type="button" aria-pressed="false">Toutes les mers ouvertes : non</button>
     <button class="lien" id="reglages-fermer" type="button">Fermer</button>
   </div>
 </section>
@@ -453,8 +555,8 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
 
 <section id="rivaux" class="ecran voile" hidden>
   <div class="carte verre">
-    <div class="etiquette">Duels · Récif du Couchant</div>
-    <h2>Les rivaux du récif</h2>
+    <div class="etiquette" id="rivaux-mer">Duels · Récif du Couchant</div>
+    <h2>Les rivaux</h2>
     <div id="rivaux-liste" role="radiogroup" aria-label="Choisis ton rival"></div>
     <p id="rival-texte"></p>
     <button class="gros" id="rival-defier" type="button">Défier</button>
@@ -475,6 +577,24 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
   </div>
 </section>
 
+<section id="carte" class="ecran" hidden>
+  <div id="carte-haut">
+    <button class="petit" id="carte-retour" type="button">‹ Lagon</button>
+    <h2>L'Odyssée de Nao</h2>
+    <div id="carte-compte" class="verre" role="status" aria-label="Médailles gagnées"><i aria-hidden="true"></i><b id="carte-total">0/36</b></div>
+  </div>
+  <div id="carte-mers" role="list" aria-label="Les mers de l'Odyssée"></div>
+</section>
+<section id="annonce" class="ecran voile" hidden>
+  <div class="carte verre">
+    <div class="etiquette">Nouvelle mer ouverte</div>
+    <h2 id="annonce-titre">Nouvelle mer</h2>
+    <p id="annonce-texte"></p>
+    <button class="gros" id="annonce-aller" type="button">Y aller</button>
+    <button class="lien" id="annonce-fermer" type="button">Plus tard</button>
+  </div>
+</section>
+<div id="mer-voile" hidden aria-live="polite"><small id="mer-voile-rang">Mer 1</small><b id="mer-voile-nom">Récif du Couchant</b><span id="mer-voile-texte"></span></div>
 <section id="bientot" class="ecran voile" hidden>
   <div class="carte verre">
     <h2 id="bientot-titre">Bientôt</h2>
@@ -512,7 +632,10 @@ A / E : vrille · R : recommencer · P : pause · M : son</div>
   </div>
 </section>
 
-<script type="module" src="./js/main.js"></script>
+<!-- versions : écrit par essais/tamponner.mjs -->
+<script type="importmap">{"imports":{"./js/ambiances.js":"./js/ambiances.js?v=065a607bab","./js/beaute.js":"./js/beaute.js?v=1f7a3935dc","./js/boutique.js":"./js/boutique.js?v=32ddb7293d","./js/circuits.js":"./js/circuits.js?v=f635e24a85","./js/commandes.js":"./js/commandes.js?v=8b102ace5c","./js/decor.js":"./js/decor.js?v=6414b0cd26","./js/defi.js":"./js/defi.js?v=87e33250f8","./js/ecran-boutique.js":"./js/ecran-boutique.js?v=b12ab86a69","./js/elans.js":"./js/elans.js?v=b56b82ee0a","./js/faune.js":"./js/faune.js?v=8da6b5374f","./js/garage.js":"./js/garage.js?v=4db0c433d7","./js/liaison.js":"./js/liaison.js?v=e0c6549b7a","./js/mers.js":"./js/mers.js?v=2effcdca49","./js/nage.js":"./js/nage.js?v=26bc919a1e","./js/nao.js":"./js/nao.js?v=5a62f2b7dd","./js/odyssee.js":"./js/odyssee.js?v=553f92ed0d","./js/pilote.js":"./js/pilote.js?v=7635f356cf","./js/predateur.js":"./js/predateur.js?v=dc499ec7db","./js/recif.js":"./js/recif.js?v=1969e6fde7","./js/rendu.js":"./js/rendu.js?v=4c0094a151","./js/rivaux.js":"./js/rivaux.js?v=4564138293","./js/son.js":"./js/son.js?v=c3a8eece2c","./js/traque.js":"./js/traque.js?v=a7633f4d28","./js/versus.js":"./js/versus.js?v=35ecc90514","./js/vie.js":"./js/vie.js?v=c283c96fa7"}}</script>
+<!-- /versions -->
+<script type="module" src="./js/main.js?v=3ea0ec0815"></script>
 <script>
   // Si le jeu n'a pas démarré au bout de 15 secondes, on le dit au lieu de laisser attendre.
   setTimeout(function () {

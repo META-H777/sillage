@@ -15,7 +15,8 @@ const COTES = 10;
 export class Elans {
   /** emettre(x, y, z, vx, vy, vz, taille, duree, sorte) : la réserve de particules du rendu. */
   constructor(THREE, scene, U, commun, piste, emettre) {
-    this.THREE = THREE; this.scene = scene; this.U = U; this.commun = commun; this.emettre = emettre;
+    this.THREE = THREE; this.scene = scene; this.U = U; this.commun = commun; this.emettre = emettre; this.piste = piste;
+    this.genrePerles = 'course';
     this.veines = veines();
     this.perles = perles(piste).map((p) => ({ ...p, prise: false, anim: 0, vue: 1 }));
     this.construireVeines();
@@ -169,6 +170,16 @@ export class Elans {
 
   /** Nouveau tour, nouvelle course : toutes les perles reviennent. */
   rendre() { this.perles.forEach((p) => { p.prise = false; }); }
+
+  /** Change le jeu de perles (la Chasse aux perles a son propre collier) ; sans rien, remet celles de la course. */
+  changerPerles(liste = null) {
+    const genre = liste ? 'chasse' : 'course';
+    if (this.genrePerles === genre) { this.rendre(); return; }
+    this.genrePerles = genre;
+    for (const m of [this.perlesAnneaux, this.perlesVoiles]) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    this.perles = (liste || perles(this.piste)).map((p) => ({ ...p, prise: false, anim: 0, vue: 1 }));
+    this.construirePerles();
+  }
 
   // ------------------------------------------------------------------ lucioles
   /** La galerie secrète : des lucioles qui flottent dans le canyon et des polypes qui luisent sur ses parois. */

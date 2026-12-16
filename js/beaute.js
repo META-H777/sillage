@@ -54,11 +54,14 @@ export class Maillage {
 }
 
 // ------------------------------------------------------------------ roche moussue
-const ROCHE_SOMBRE = [0.10, 0.14, 0.24], ROCHE_CLAIRE = [0.24, 0.28, 0.38];
-const MOUSSE_SOMBRE = [0.16, 0.36, 0.10], MOUSSE_CLAIRE = [0.66, 0.78, 0.16];
+const ROCHE_0 = [0.10, 0.14, 0.24], ROCHE_1 = [0.24, 0.28, 0.38];
+const MOUSSE_0 = [0.16, 0.36, 0.10], MOUSSE_1 = [0.66, 0.78, 0.16];
 
-/** Bloc arrondi, sombre, coiffé de mousse jaune-vert sur le dessus. */
-export function rocherMoussu(M, x, y, z, s, rng) {
+/** Bloc arrondi, sombre, coiffé de mousse jaune-vert sur le dessus.
+    « pal » change les matières (une autre mer) : { sombre, claire, mousseSombre, mousseClaire, lueur } ; lueur fait luire la mousse. */
+export function rocherMoussu(M, x, y, z, s, rng, pal = null) {
+  const ROCHE_SOMBRE = pal ? pal.sombre : ROCHE_0, ROCHE_CLAIRE = pal ? pal.claire : ROCHE_1;
+  const MOUSSE_SOMBRE = pal ? pal.mousseSombre : MOUSSE_0, MOUSSE_CLAIRE = pal ? pal.mousseClaire : MOUSSE_1, lueur = pal ? pal.lueur || 0 : 0;
   const N = 13, A = 7;
   const g = rng() * 90, ax = 0.85 + rng() * 0.55, az = 0.85 + rng() * 0.55, ay = 0.58 + rng() * 0.32;
   const rot = rng() * 6.283, cr = Math.cos(rot), sr = Math.sin(rot);
@@ -77,18 +80,18 @@ export function rocherMoussu(M, x, y, z, s, rng) {
       const mousse = smoothstep(0.3, 0.66, sl + (bruit(px * 1.4 + 3, pz * 1.4) - 0.5) * 1.0 + (bruit(px * 5.0, pz * 5.0 + py) - 0.5) * 0.5);
       const roche = mix(ROCHE_SOMBRE, ROCHE_CLAIRE, bruit(px * 2.1, pz * 2.1 + py));
       const vert = mix(MOUSSE_SOMBRE, MOUSSE_CLAIRE, clamp01(bruit(px * 3.4 + 9, pz * 3.4) * 1.6 - 0.3) * (0.4 + 0.6 * sl));
-      anneau.push(M.sommet(px, py, pz, mix(roche, vert, mousse)));
+      anneau.push(M.sommet(px, py, pz, mix(roche, vert, mousse), mousse * lueur));
     }
     if (prec) M.bande(prec, anneau);
     prec = anneau;
   }
   const haut = 1 + (bruit(g, 4.4) - 0.5) * 0.5;
-  M.chapeau(prec, M.sommet(x, cy + s * ay * haut, z, mix(MOUSSE_SOMBRE, MOUSSE_CLAIRE, 0.6)));
+  M.chapeau(prec, M.sommet(x, cy + s * ay * haut, z, mix(MOUSSE_SOMBRE, MOUSSE_CLAIRE, 0.6), lueur));
 }
 
 // ------------------------------------------------------------------ coraux
 /** Bouquet de coraux tubes : cylindres lisses, lèvre claire, intérieur sombre. */
-export function tubesLisses(M, x, y, z, s, rng, col) {
+export function tubesLisses(M, x, y, z, s, rng, col, lueur = 0) {
   const nb = 4 + Math.floor(rng() * 5), N = 8;
   for (let i = 0; i < nb; i++) {
     const a = rng() * 6.283, d = (i === 0 ? 0 : 0.16 + rng() * 0.3) * s;
@@ -104,7 +107,7 @@ export function tubesLisses(M, x, y, z, s, rng, col) {
       const cx = bx + px * t, cz = bz + pz * t, anneau = [];
       for (let j = 0; j < N; j++) {
         const an = a0 + j / N * 6.283;
-        anneau.push(M.sommet(cx + Math.cos(an) * r, y + h * t, cz + Math.sin(an) * r, ton(c, k)));
+        anneau.push(M.sommet(cx + Math.cos(an) * r, y + h * t, cz + Math.sin(an) * r, ton(c, k), lueur * clamp01(t * t * k)));
       }
       if (prec) M.bande(prec, anneau);
       prec = anneau;
@@ -114,7 +117,7 @@ export function tubesLisses(M, x, y, z, s, rng, col) {
 }
 
 /** Corail cerveau : dôme strié. */
-export function domeLisse(M, x, y, z, s, rng, col) {
+export function domeLisse(M, x, y, z, s, rng, col, lueur = 0) {
   const N = 16, A = 6, g = rng() * 20, ry = 0.6 + rng() * 0.25;
   let prec = null;
   for (let r = 0; r < A; r++) {
@@ -123,16 +126,16 @@ export function domeLisse(M, x, y, z, s, rng, col) {
       const a = k / N * 6.283;
       const strie = 0.5 + 0.5 * Math.sin(a * 11 + Math.sin(lat * 6 + g) * 2.4);
       const n = 1 + (strie - 0.5) * 0.07;
-      anneau.push(M.sommet(x + cl * Math.cos(a) * s * n, y + sl * s * ry * n, z + cl * Math.sin(a) * s * n, ton(col, 0.62 + strie * 0.55 + sl * 0.12)));
+      anneau.push(M.sommet(x + cl * Math.cos(a) * s * n, y + sl * s * ry * n, z + cl * Math.sin(a) * s * n, ton(col, 0.62 + strie * 0.55 + sl * 0.12), lueur * strie));
     }
     if (prec) M.bande(prec, anneau);
     prec = anneau;
   }
-  M.chapeau(prec, M.sommet(x, y + s * ry, z, ton(col, 1.1)));
+  M.chapeau(prec, M.sommet(x, y + s * ry, z, ton(col, 1.1), lueur * 0.5));
 }
 
 /** Corail doigts : bouquet de tiges arrondies, plus claires au bout. */
-export function doigtsLisses(M, x, y, z, s, rng, col) {
+export function doigtsLisses(M, x, y, z, s, rng, col, lueur = 0) {
   const nb = 5 + Math.floor(rng() * 5), N = 8;
   const clair = mix(col, [1, 0.95, 0.85], 0.45);
   for (let i = 0; i < nb; i++) {
@@ -145,20 +148,21 @@ export function doigtsLisses(M, x, y, z, s, rng, col) {
       const cx = bx + px * t * t, cz = bz + pz * t * t, anneau = [];
       for (let j = 0; j < N; j++) {
         const an = j / N * 6.283;
-        anneau.push(M.sommet(cx + Math.cos(an) * r * k, y + h * t, cz + Math.sin(an) * r * k, mix(ton(col, 0.6), clair, clamp01(t))));
+        anneau.push(M.sommet(cx + Math.cos(an) * r * k, y + h * t, cz + Math.sin(an) * r * k, mix(ton(col, 0.6), clair, clamp01(t)), lueur * clamp01(t) * clamp01(t)));
       }
       if (prec) M.bande(prec, anneau);
       prec = anneau;
     }
-    M.chapeau(prec, M.sommet(bx + px, y + h * 1.03, bz + pz, clair));
+    M.chapeau(prec, M.sommet(bx + px, y + h * 1.03, bz + pz, clair, lueur));
   }
 }
 
 // ------------------------------------------------------------------ varech
-const VARECH_PIED = [0.06, 0.26, 0.08], VARECH_HAUT = [0.58, 0.70, 0.12], VARECH_OR = [0.84, 0.68, 0.12];
+const VARECH_0 = [0.06, 0.26, 0.08], VARECH_1 = [0.58, 0.70, 0.12], VARECH_2 = [0.84, 0.68, 0.12];
 
 /** Touffe de grandes lames de varech qui montent vers la surface en ondulant. */
-export function varech(M, x, y, z, rng, plafond) {
+export function varech(M, x, y, z, rng, plafond, pal = null) {
+  const VARECH_PIED = pal ? pal.pied : VARECH_0, VARECH_HAUT = pal ? pal.haut : VARECH_1, VARECH_OR = pal ? pal.or : VARECH_2;
   const nb = 3 + Math.floor(rng() * 4), SEG = 13;
   for (let b = 0; b < nb; b++) {
     const a = rng() * 6.283, d = rng() * 0.55;
@@ -187,4 +191,67 @@ export function varech(M, x, y, z, rng, plafond) {
       prec = rang;
     }
   }
+}
+
+// ------------------------------------------------------------------ formes des autres mers
+/** Lampion : une tige souple qui monte du fond, avec un petit calice au bout. Le fruit de lumière lui-même est une
+    image lumineuse posée par js/rendu.js (« construireLampions ») : la fonction rend l'endroit où le poser.
+    Va dans le maillage des lames : la tige se balance avec le courant. */
+export function lampion(M, x, y, z, h, rng, col) {
+  const a = rng() * 6.283, penche = 0.25 + rng() * 0.5, tige = [0.10, 0.20, 0.24], SEG = 3;
+  let prec = null;
+  const axe = (t) => [x + Math.cos(a) * penche * t * t, y - 0.2 + h * t, z + Math.sin(a) * penche * t * t];
+  for (let i = 0; i <= SEG; i++) {
+    const t = i / SEG, [cx, cy, cz] = axe(t), anneau = [], ep = i === SEG ? 0.11 : 0.04; // le dernier anneau s'évase : le calice
+    for (let j = 0; j < 3; j++) { const an = j / 3 * 6.283; anneau.push(M.sommet(cx + Math.cos(an) * ep, cy, cz + Math.sin(an) * ep, mix(tige, col, t * 0.6), 0.5 * Math.pow(t, 1.3))); }
+    if (prec) M.bande(prec, anneau);
+    prec = anneau;
+  }
+  const [bx, by, bz] = axe(1);
+  return { x: bx, y: by + 0.22, z: bz };
+}
+
+/** Gerbe de cristaux : des aiguilles à six pans qui partent en éventail, claires à la pointe. « lueur » les fait briller d'elles-mêmes. */
+export function cristaux(M, x, y, z, s, rng, col, lueur = 0) {
+  const nb = 3 + Math.floor(rng() * 4), N = 6;
+  const clair = mix(col, [1, 1, 1], 0.6);
+  for (let i = 0; i < nb; i++) {
+    const a = rng() * 6.283, incl = i === 0 ? rng() * 0.15 : 0.25 + rng() * 0.55;
+    const h = (i === 0 ? 1.3 : 0.5 + rng() * 0.8) * s, r = (0.13 + rng() * 0.09) * s * (i === 0 ? 1.25 : 1), a0 = rng() * 6.283;
+    const dx = Math.cos(a) * Math.sin(incl), dy = Math.cos(incl), dz = Math.sin(a) * Math.sin(incl);
+    // Deux directions en travers de l'aiguille.
+    const ux = Math.cos(a) * Math.cos(incl), uy = -Math.sin(incl), uz = Math.sin(a) * Math.cos(incl), vx = -Math.sin(a), vz = Math.cos(a);
+    const bx = x + Math.cos(a) * 0.18 * s * (i === 0 ? 0 : 1), bz = z + Math.sin(a) * 0.18 * s * (i === 0 ? 0 : 1);
+    let prec = null;
+    for (const [t, k, e] of [[-0.12, 1.0, 0.0], [0.55, 0.92, 0.35], [0.82, 0.6, 0.8]]) {
+      const anneau = [];
+      for (let j = 0; j < N; j++) {
+        const an = a0 + j / N * 6.283, c = Math.cos(an) * r * k, d = Math.sin(an) * r * k;
+        anneau.push(M.sommet(bx + dx * h * t + ux * c + vx * d, y + dy * h * t + uy * c, bz + dz * h * t + uz * c + vz * d, ton(mix(col, clair, t), j % 2 ? 0.86 : 1.08), lueur * e));
+      }
+      if (prec) M.bande(prec, anneau);
+      prec = anneau;
+    }
+    M.chapeau(prec, M.sommet(bx + dx * h, y + dy * h, bz + dz * h, clair, lueur));
+  }
+}
+
+/** Pilier : un fût irrégulier qui monte du fond jusqu'à « sommet », évasé au pied, coiffé d'une calotte.
+    « pal » : { bas, haut, coiffe } ; le rayon de collision est c.rayon, le fût affiché ne le dépasse pas. */
+export function pilier(M, c, pied, pal, lueur = 0) {
+  const N = 11, g = c.graine * 5.7, etages = Math.max(5, Math.ceil((c.sommet - pied) / 1.6));
+  let prec = null;
+  for (let e = 0; e <= etages; e++) {
+    const t = e / etages, y = pied + (c.sommet - pied) * t;
+    const evase = 1 + 0.5 * Math.pow(1 - t, 3) - 0.12 * smoothstep(0.75, 1, t), anneau = [];
+    for (let k = 0; k < N; k++) {
+      const a = k / N * 6.283, n = 0.90 + (bruit(Math.cos(a) * 1.7 + g, Math.sin(a) * 1.7 + y * 0.35) - 0.5) * 0.2;
+      const r = c.rayon * Math.min(evase * n, t > 0.12 ? 1.0 : 9);
+      const col = mix(pal.bas, pal.haut, clamp01(smoothstep(-9, 0.5, y) * 0.8 + (bruit(a * 2 + g, y * 0.8) - 0.5) * 0.4));
+      anneau.push(M.sommet(c.x + Math.cos(a) * r, y, c.z + Math.sin(a) * r, y > -0.1 ? mix(col, pal.coiffe, 0.8) : col, lueur * (0.25 + 0.75 * (k % 2))));
+    }
+    if (prec) M.bande(prec, anneau);
+    prec = anneau;
+  }
+  M.chapeau(prec, M.sommet(c.x, c.sommet + c.rayon * 0.35, c.z, pal.coiffe, lueur));
 }

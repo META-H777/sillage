@@ -1,0 +1,153 @@
+// SILLAGE - qui vit dans quelle mer. Chaque mer nomme son fichier de modèles (Blender → modeles/*.json) et dit où vont ses
+// bêtes ; js/vie.js lit cette table pour les poser et les animer. Rien ici n'est une place sur la carte : tout se dit le long
+// du tour (une part du tour, un écart de côté) et en profondeur, et vie.js interroge le relief du circuit au moment de bâtir.
+//
+//   fichier    les modèles de la mer
+//   voir       à quelle distance on montre un banc : pres (modèle complet en deçà), loin (plus rien au-delà, caméra sous l'eau),
+//              dehors (plus rien au-delà, caméra hors de l'eau). 10, 44 et 30 m si rien n'est dit.
+//   bancs      des bancs qui tournent en rond, répartis le long du tour. « especes » : un nom de modèle, ou un objet qui change
+//              pour cette espèce les réglages du banc (parBanc, rayon, vitesse, etage, taille, monte, profondeur, matiere, ailes, lueur).
+//                ecart        le centre du banc s'écarte de la ligne idéale d'au plus la moitié, en x comme en z (m)
+//                monte        hauteur du centre au-dessus de la ligne idéale : base, puis part de hasard (m)
+//                profondeur   le centre reste entre ces deux profondeurs
+//                garde        (mers nouvelles) le centre reste à cette distance au moins du fond et des parois
+//                rayon, vitesse, taille   base, puis part de hasard ; etage : hauteur du banc
+//                ailes        le banc bat des ailes au lieu de battre de la queue : battement (m par mètre d'aile), demi-largeur du corps,
+//                             retard le long de l'aile (rad/m), cadence (rad/s)
+//                lueur        ses sommets peints « anim < 0 » éclairent : éclat, part de scintillement
+//   fond       les bêtes qui ne nagent pas en rond. Trois genres :
+//                crabes    ils marchent sur le sable (récif)
+//                essaims   des grappes en suspension qui dérivent sur place (méduses). « cadence » : pulsations (rad/s) ; « meduse » :
+//                          ampleur de la pulsation, hauteur de la cloche (m), balancement des filaments, montée à chaque pulsation (m)
+//                poses     des bêtes couchées sur le relief, hors de l'eau (phoques sur la banquise). « pose » : levée de la tête (m),
+//                          respiration (part de la hauteur), battement des nageoires de derrière (m)
+//   surface    ce qui flotte. Soit « places » : [abscisse le long du tour (m), écart de côté (m), biais du cap (°)], tel que le récif
+//              l'a toujours écrit ; soit une règle de semis, et vie.js cherche les places lui-même :
+//                nombre, cote [écart mini, écart maxi à la ligne idéale], ou « dedans » / « dehors » (de la boucle), rayon (emprise, m),
+//                ligne (distance mini à la ligne idéale, bord de l'objet compris), eau (il faut au moins cette profondeur sous l'objet ;
+//                franc : sous toute son emprise), taille [base, hasard], houle [montée (m), tangage (°), roulis (°), assiette (m)]
+//   large      la grande bête qui fait le tour de la mer et vient crever la surface. « tour » : soit l'ellipse du récif, soit
+//              { marge, eau } et vie.js trace une ellipse autour du circuit, à « marge » mètres au moins de la ligne, en eau profonde.
+//   creature   la bête des rencontres (js/predateur.js dit où elle est ; ici, seulement comment elle bouge) : ondulation
+//              [ampleur, ondes par mètre, 0 de côté / 1 de haut en bas], ouverture de la gueule (rad), battement [au repos, par m/s],
+//              leurre [balancement (m), cadence (rad/s)], appoint : elle reçoit la lumière d'appoint de la nuit, pour rester lisible.
+
+export const FAUNE = {
+  // ---------------------------------------------------------------- Récif du Couchant
+  // Tel qu'il était écrit en dur dans vie.js avant les autres mers : mêmes graines, mêmes chiffres, donc les mêmes bêtes
+  // aux mêmes places. Y toucher, c'est déplacer le décor vivant du récif (essais/essai_faune.mjs le remarque).
+  recif: {
+    fichier: './modeles/faune.json',
+    bancs: {
+      graine: 23, nombre: 12, parBanc: 12, especes: ['clown', 'chirurgien', 'papillon'],
+      ecart: 9, monte: [0.6, 2.6], profondeur: [-9.5, -1.8],
+      rayon: [1.8, 2.6], vitesse: [0.32, 0.2], etage: 1.7, taille: [0.95, 0.65],
+      matiere: { caust: 0.35, rim: 0.5, brillance: 0.35 },
+    },
+    fond: {
+      genre: 'crabes', modele: 'crabe', graine: 77, nombre: 26, essais: 400,
+      cote: [0.5, 5.5], sable: -9, entreEux: 5,
+      matiere: { caust: 0.9, rim: 0.3, brillance: 0.2 },
+    },
+    surface: [{
+      modele: 'bateau', eau: -5,
+      // Mouillés dans le chenal, le long de la trajectoire et à 6,5 m sur le côté : deux encadrent la zone des sauts.
+      places: [[180, -6.5, 8], [210, 6.5, 172], [102, 6.5, -10], [12, -6.5, 186]],
+      matiere: { lampe: true, caust: 0.5, rim: 0.25, brillance: 0.5 },
+    }],
+    large: {
+      modele: 'baleine', tour: { cx: 0, cz: 0, ax: 96, az: 64 }, vitesse: 0.028, depart: 0.6,
+      periode: 15, part: 0.42, repos: -2.6, monte: 2.1, pente: 24, nage: 1.5,
+      ondule: [0.5, 0.35, 1],
+      matiere: { longueur: 13, caust: 0.2, rim: 0.4, brillance: 0.6 },
+    },
+    creature: {
+      modele: 'requin', ondule: [0.22, 1.9, 0], ouverture: 0.72, battement: [3.2, 0.75],
+      matiere: { longueur: 3.4, caust: 0.45, rim: 1.1, brillance: 0.5 },
+    },
+  },
+
+  // ---------------------------------------------------------------- Baie des Lanternes
+  // La nuit : tout ce qui vit ici porte sa lumière. Poissons-lanternes en bancs, méduses qui montent de la Fosse,
+  // barques à lampions au mouillage, une raie manta au large, et la baudroie.
+  lanternes: {
+    fichier: './modeles/faune-lanternes.json',
+    bancs: {
+      graine: 41, nombre: 9, parBanc: 12, especes: ['lanterne'],
+      ecart: 9, monte: [0.6, 2.6], profondeur: [-19, -1.8], garde: 1.8,
+      rayon: [1.8, 2.6], vitesse: [0.32, 0.2], etage: 1.7, taille: [0.95, 0.65],
+      lueur: [2.8, 0.30],
+      matiere: { caust: 0.2, rim: 0.5, brillance: 0.3 },
+    },
+    fond: {
+      genre: 'essaims', modele: 'meduse', graine: 57, nombre: 7, parEssaim: 6,
+      cote: [1.5, 5.5], monte: [-3.5, 7], plafond: -2.6, garde: 2.0,
+      etale: 3.0, etage: 2.6, derive: [0.3, 0.5], cadence: [1.7, 0.9], taille: [0.8, 0.9],
+      meduse: [0.16, 0.27, 0.14, 0.07], lueur: [2.2, 0.35],
+      matiere: { caust: 0.1, rim: 0.7, brillance: 0.15 },
+    },
+    surface: [
+      // Quatre barques le long du chenal, à 6,5 m de la ligne au moins (comme les bateaux du récif), et deux dans le lagon.
+      { modele: 'barque', graine: 71, nombre: 4, cote: [6.5, 8], rayon: 2.2, ligne: 5.5, eau: -1.5, franc: true, biais: 28, entreEux: 14,
+        houle: [0.07, 1.8, 3.4, -0.02], lueur: [2.6, 0.12], matiere: { caust: 0.3, rim: 0.25, brillance: 0.5 } },
+      { modele: 'barque', graine: 72, nombre: 2, ou: 'dedans', cote: [24, 34], rayon: 2.2, ligne: 20, eau: -1.2, franc: true, biais: 180, entreEux: 12,
+        houle: [0.05, 1.4, 2.6, -0.02], lueur: [2.6, 0.12], matiere: { caust: 0.3, rim: 0.25, brillance: 0.5 } },
+    ],
+    large: {
+      modele: 'manta', tour: { marge: 34, eau: -6 }, vitesse: 0.024, depart: 2.1,
+      periode: 17, part: 0.30, repos: -1.7, monte: 3.3, pente: 34, nage: 0, garde: 1.2,
+      ailes: [0.40, 0.45, 0.55, 1.7], lueur: [3.0, 0.2],
+      matiere: { caust: 0.1, rim: 0.5, brillance: 0.5 },
+    },
+    creature: {
+      modele: 'baudroie', ondule: [0.12, 1.9, 0], ouverture: 0.80, battement: [2.6, 0.6],
+      lueur: [3.0, 0.22], leurre: [0.08, 2.3], appoint: true,
+      matiere: { longueur: 3.3, caust: 0.2, rim: 0.9, brillance: 0.35 },
+    },
+  },
+
+  // ---------------------------------------------------------------- Passe des Glaces
+  // Un chenal d'eau libre entre deux banquises : des manchots qui volent sous l'eau, des bancs argentés qu'ils poursuivent,
+  // des phoques couchés au bord de la glace, des plaques et des icebergs à la dérive, un narval au large, et le léopard de mer.
+  glaces: {
+    fichier: './modeles/faune-glaces.json',
+    bancs: {
+      graine: 83, nombre: 11, parBanc: 16, especes: [
+        'argent',
+        { modele: 'manchot', parBanc: 7, monte: [1.6, 3.0], profondeur: [-9, -1.3], rayon: [2.4, 2.4], vitesse: [0.42, 0.22], etage: 1.5, taille: [0.9, 0.4],
+          ailes: [0.75, 0.085, 2.0, 7.5], matiere: { caust: 0.45, rim: 0.6, brillance: 0.4 } },
+      ],
+      ecart: 9, monte: [0.4, 2.4], profondeur: [-10.5, -1.8], garde: 1.8,
+      rayon: [1.1, 1.7], vitesse: [0.55, 0.3], etage: 1.1, taille: [0.9, 0.5],
+      matiere: { caust: 0.5, rim: 0.6, brillance: 0.9 },
+    },
+    fond: {
+      genre: 'poses', modele: 'phoque', graine: 91, nombre: 6, essais: 600,
+      cote: [8, 22], haut: [0.3, 1.9], pente: 0.45, entreEux: 7, taille: [0.95, 0.35],
+      pose: [0.16, 0.035, 0.10],
+      matiere: { caust: 0, rim: 0.5, brillance: 0.45 },
+    },
+    surface: [
+      // Jamais au-dessus du chenal de course, où l'on saute : tout le bord de l'objet reste à 9 m au moins de la ligne idéale.
+      { modele: 'plaque', graine: 101, nombre: 9, cote: [10, 19], rayon: 2.1, ligne: 9, eau: -0.8, franc: true, biais: 180, entreEux: 1.2, taille: [0.6, 0.75],
+        houle: [0.035, 1.1, 1.4, 0], matiere: { caust: 0.6, rim: 0.5, brillance: 0.7 } },
+      { modele: 'iceberg', graine: 102, nombre: 2, cote: [14, 21], rayon: 5.0, ligne: 9, eau: -2, biais: 180, entreEux: 6, taille: [0.75, 0.3],
+        houle: [0.02, 0.35, 0.45, 0], matiere: { caust: 0.5, rim: 0.6, brillance: 0.8 } },
+      { modele: 'iceberg', graine: 103, nombre: 3, ou: 'dehors', cote: [38, 62], rayon: 5.0, ligne: 30, eau: -8, biais: 180, entreEux: 16, taille: [0.95, 0.5],
+        houle: [0.02, 0.3, 0.4, 0], matiere: { caust: 0.5, rim: 0.6, brillance: 0.8 } },
+    ],
+    large: {
+      modele: 'narval', tour: { marge: 30, eau: -6 }, vitesse: 0.030, depart: 4.0,
+      periode: 13, part: 0.42, repos: -2.3, monte: 2.0, pente: 32, nage: 1.7, garde: 1.5,
+      ondule: [0.32, 0.55, 1],
+      matiere: { longueur: 6.6, caust: 0.3, rim: 0.5, brillance: 0.6 },
+    },
+    creature: {
+      modele: 'leopard', ondule: [0.20, 1.9, 0], ouverture: 0.70, battement: [3.2, 0.75],
+      matiere: { longueur: 3.5, caust: 0.45, rim: 1.0, brillance: 0.6 },
+    },
+  },
+};
+
+/** La faune d'une mer, ou rien si elle n'en a pas (encore). */
+export const fauneDe = (id) => FAUNE[id] || null;

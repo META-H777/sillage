@@ -7,6 +7,7 @@ import { DEG, clamp, clamp01 } from './nage.js';
 import { sculpter, YEUX } from './nao.js';
 import { Vie } from './vie.js';
 import { Elans } from './elans.js';
+import { ambiance } from './ambiances.js';
 
 const peinte = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); // couleur « écran », convertie pour le calcul
 const brute = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
@@ -31,12 +32,17 @@ const U = {
   uSoleilDir: { value: SOLEIL },
   uSoleilCouleur: { value: peinte(1, 0.88, 0.66).multiplyScalar(1.05) },
   uGrain: { value: null }, // petite image de bruit qui se répète : le grain des matières
+  // Ce qui change d'une mer à l'autre (js/ambiances.js) ; les valeurs de départ sont celles du Récif du Couchant.
+  uCaustTeinte: { value: new THREE.Vector3(1.7, 1.3, 0.6) }, // la couleur des caustiques : dorées au couchant, bleues sous la lune
+  uCielMode: { value: 0 },                                   // 0 couchant, 1 nuit de pleine lune, 2 aube polaire
+  uLueur: { value: 0 },                                      // force de ce qui luit de lui-même dans le décor
+  uAppoint: { value: new THREE.Vector3(0, 0, 0) },           // lumière d'appoint sur les dauphins, pour qu'ils restent lisibles de nuit
 };
 
 const COMMUN = /* glsl */`
 uniform float uTemps;
 uniform vec3 uAmbHaut; uniform vec3 uAmbBas; uniform vec3 uEauClaire; uniform vec3 uEauProfonde; uniform vec3 uBrumeAir;
-uniform vec2 uBrume; uniform vec3 uSoleilDir; uniform vec3 uSoleilCouleur;
+uniform vec2 uBrume; uniform vec3 uSoleilDir; uniform vec3 uSoleilCouleur; uniform vec3 uCaustTeinte;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 
 // Étalonnage final : couleurs plus saturées, hautes lumières qui s'arrondissent au lieu de brûler.
@@ -100,7 +106,7 @@ vec3 eclairer(vec3 albedo, vec3 n, vec3 pos, vec3 V, float caust, float rim) {
   vec3 amb = mix(uAmbBas, uAmbHaut, n.y * 0.5 + 0.5);
   vec3 c = albedo * (amb + uSoleilCouleur * ndl * att);
   float k = caustiques(pos.xz + pos.y * 0.3, uTemps);
-  c += albedo * k * caust * sous * exp(pos.y * 0.085) * sat(n.y * 1.3 + 0.15) * vec3(1.7, 1.3, 0.6);
+  c += albedo * k * caust * sous * exp(pos.y * 0.085) * sat(n.y * 1.3 + 0.15) * uCaustTeinte;
   float f = 1.0 - sat(dot(n, V));
   c += rim * f * f * f * uAmbHaut;
   // Liseré chaud du côté du soleil couchant.
@@ -113,7 +119,7 @@ vec3 eclairer(vec3 albedo, vec3 n, vec3 pos, vec3 V, float caust, float rim) {
 // Le ciel du couchant, vu hors de l'eau : dégradé or-rose-mauve, gros soleil, nuages éclairés par dessous, îles à l'horizon,
 // premières étoiles au zénith. La voûte l'affiche, la mer le reflète (fin = 0 : version allégée pour le reflet).
 const CIEL = /* glsl */`
-uniform vec3 uSoleilCiel;
+uniform vec3 uSoleilCiel; uniform float uCielMode;
 vec3 ecran(vec3 c) { return pow(c, vec3(2.2)); }
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float bruit2(vec2 p) {
@@ -132,7 +138,97 @@ float iles(float az, float graine, float haut) {
   float crete = bruit2(vec2(az * 15.0 + graine * 3.0, 1.7));
   return haut * smoothstep(0.48, 0.86, dos) * (0.62 + 0.38 * crete) * smoothstep(3.1, 2.5, abs(az));
 }
+// La nuit de pleine lune de la Baie des Lanternes : ciel d'encre, voie lactée, lune pleine (elle tient la place du soleil),
+// lanternes célestes qui montent lentement, îles noires piquées de lumières.
+vec3 cielDeNuit(vec3 dir, float fin) {
+  float h = max(dir.y, 0.0);
+  vec3 lune = normalize(uSoleilDir);
+  float s = sat(dot(dir, lune));
+  vec3 c = mix(ecran(vec3(0.17, 0.23, 0.50)), ecran(vec3(0.07, 0.10, 0.33)), smoothstep(0.0, 0.22, h));
+  c = mix(c, ecran(vec3(0.03, 0.04, 0.17)), smoothstep(0.18, 0.85, h));
+  c += ecran(vec3(0.95, 0.52, 0.30)) * 0.17 * (1.0 - smoothstep(0.0, 0.12, h)); // la lueur de la baie, à l'horizon
+  c += uSoleilCiel * (pow(s, 6.0) * 0.10 + pow(s, 60.0) * 0.30);
+  if (fin > 0.5) {
+    vec2 e = dir.xz / (h + 0.30) * 58.0;
+    float et = h21(floor(e));
+    float pointe = smoothstep(0.30, 0.04, length(fract(e) - 0.5)); // une étoile ronde au milieu de sa case
+    c += vec3(0.85, 0.92, 1.0) * step(0.972, et) * pointe * smoothstep(0.03, 0.30, h) * (0.55 + 0.45 * sin(uTemps * (1.5 + et * 3.0) + et * 90.0)) * (0.6 + 1.6 * fract(et * 57.0));
+    float voie = fbm(dir.xz * 3.0 + dir.y * 2.0) * smoothstep(0.42, 0.0, abs(dot(dir, normalize(vec3(0.55, 0.35, -0.76)))));
+    c += ecran(vec3(0.42, 0.48, 0.85)) * voie * 0.30 * smoothstep(0.05, 0.4, h);
+  }
+  vec2 q = dir.xz / (h + 0.11) * 0.55 + vec2(uTemps * 0.004, 0.0);
+  float n = fbm(q);
+  float couv = smoothstep(0.52, 0.74, n) * smoothstep(0.012, 0.085, h);
+  if (couv > 0.001) {
+    vec3 nuage = mix(ecran(vec3(0.07, 0.09, 0.24)), ecran(vec3(0.40, 0.48, 0.74)), sat(0.35 + s * s * 0.9));
+    c = mix(c, nuage, couv * mix(0.5, 0.8, fin));
+  }
+  if (fin < 0.5) return c + uSoleilCiel * pow(s, 300.0) * 1.2; // le reflet : la lune y laisse une tache, pas un disque
+  // Le disque de la lune et ses mers grises.
+  vec3 cotL = normalize(cross(lune, vec3(0.0, 1.0, 0.0)));
+  vec2 face = vec2(dot(dir, cotL), dot(dir, cross(cotL, lune))) * 34.0;
+  float disque = smoothstep(0.99885, 0.99910, s);
+  c = mix(c, uSoleilCiel * 2.5 * (0.78 + 0.22 * bruit2(face + 4.0)), disque * (1.0 - couv * 0.6));
+  // Les lanternes célestes.
+  float az = atan(dir.x, dir.z);
+  vec2 g = vec2(az * 9.0, h * 26.0 - uTemps * 0.11);
+  vec2 id = floor(g), f = fract(g) - 0.5;
+  float r0 = h21(id);
+  vec2 centre = (vec2(h21(id + 3.1), h21(id + 7.7)) - 0.5) * 0.6;
+  float d = length((f - centre) * vec2(1.0, 0.75));
+  float lant = step(0.70, r0) * smoothstep(0.11, 0.02, d) * smoothstep(0.02, 0.10, h) * smoothstep(0.62, 0.30, h);
+  c += ecran(vec3(1.0, 0.62, 0.26)) * lant * (1.6 + 0.4 * sin(uTemps * 2.3 + r0 * 40.0));
+  // Les îles.
+  float loin = iles(az, 5.0, 0.050), pres = iles(az, 13.0, 0.028);
+  c = mix(c, ecran(vec3(0.06, 0.08, 0.22)), smoothstep(loin + 0.002, loin - 0.002, dir.y) * 0.85 * step(0.0005, loin));
+  c = mix(c, ecran(vec3(0.02, 0.03, 0.10)), smoothstep(pres + 0.0015, pres - 0.0015, dir.y) * step(0.0005, pres));
+  float village = step(0.86, h21(vec2(floor(az * 140.0), 3.0))) * step(dir.y, pres * 0.7) * step(0.002, dir.y) * step(0.0005, pres);
+  c += ecran(vec3(1.0, 0.70, 0.32)) * village * 1.2;
+  return c;
+}
+
+// L'aube polaire de la Passe des Glaces : ciel rose et bleu pâle, soleil bas, aurore qui ondule, montagnes de glace à l'horizon.
+vec3 cielPolaire(vec3 dir, float fin) {
+  float h = max(dir.y, 0.0);
+  vec3 sun = normalize(uSoleilDir);
+  float s = sat(dot(dir, sun));
+  float cote = pow(sat(dot(normalize(dir.xz + 0.0001), normalize(sun.xz))), 3.0);
+  vec3 c = mix(ecran(vec3(1.0, 0.80, 0.70)), ecran(vec3(0.88, 0.72, 0.86)), smoothstep(0.0, 0.12, h));
+  c = mix(c, ecran(vec3(0.48, 0.64, 0.90)), smoothstep(0.08, 0.34, h));
+  c = mix(c, ecran(vec3(0.16, 0.28, 0.62)), smoothstep(0.30, 0.75, h));
+  c = mix(c, ecran(vec3(0.07, 0.12, 0.40)), smoothstep(0.65, 1.0, h));
+  c += ecran(vec3(1.0, 0.72, 0.50)) * cote * (1.0 - smoothstep(0.0, 0.30, h)) * 0.45;
+  c += uSoleilCiel * (pow(s, 5.0) * 0.20 + pow(s, 36.0) * 0.5);
+  // L'aurore : des rideaux verts, mauves en haut, plissés de fins rayons. Elle se tient à l'opposé du soleil.
+  vec2 pa = dir.xz / (h + 0.18);
+  float onde = sin(pa.x * 2.2 + sin(pa.y * 1.7 + uTemps * 0.10) * 1.6 + uTemps * 0.07) * 0.5 + 0.5;
+  float plis = 0.55 + 0.45 * sin(pa.x * 23.0 + pa.y * 9.0 + sin(uTemps * 0.6 + pa.y * 3.0) * 2.0);
+  float voile = smoothstep(0.55, 0.98, onde) * plis * smoothstep(0.10, 0.32, h) * smoothstep(0.98, 0.55, h) * (1.0 - cote * 0.8);
+  c += mix(ecran(vec3(0.20, 1.0, 0.62)), ecran(vec3(0.62, 0.40, 1.0)), smoothstep(0.3, 0.8, h)) * voile * 0.60;
+  vec2 e = dir.xz / (h + 0.25) * 46.0;
+  if (fin > 0.5) c += vec3(0.9, 0.95, 1.0) * step(0.985, h21(floor(e))) * smoothstep(0.30, 0.04, length(fract(e) - 0.5)) * smoothstep(0.45, 0.9, h) * (0.6 + 0.4 * sin(uTemps * 2.0 + e.x));
+  // Quelques nuages fins, roses du côté du soleil.
+  vec2 q = dir.xz / (h + 0.11) * 0.50 + vec2(uTemps * 0.005, 0.0);
+  float n = fbm(q);
+  float couv = smoothstep(0.56, 0.78, n) * smoothstep(0.012, 0.085, h);
+  if (couv > 0.001) {
+    vec3 nuage = mix(ecran(vec3(0.60, 0.62, 0.84)), ecran(vec3(1.0, 0.84, 0.80)), sat(0.4 + cote * 0.6 + s * 0.4));
+    c = mix(c, nuage, couv * mix(0.45, 0.8, fin));
+  }
+  c += uSoleilCiel * smoothstep(0.99905, 0.99935, s) * 3.0 * (1.0 - couv * 0.75) * fin;
+  if (fin < 0.5) return c;
+  // Les montagnes de glace : une chaîne bleutée au loin, des icebergs blancs devant.
+  float az = atan(dir.x, dir.z);
+  float loin = iles(az, 7.0, 0.075), pres = iles(az, 17.0, 0.034);
+  vec3 mont = mix(ecran(vec3(0.62, 0.74, 0.94)), ecran(vec3(1.0, 0.86, 0.84)), cote * 0.8);
+  c = mix(c, mont, smoothstep(loin + 0.002, loin - 0.002, dir.y) * 0.90 * step(0.0005, loin));
+  c = mix(c, ecran(vec3(0.90, 0.95, 1.0)) * (0.74 + 0.26 * cote), smoothstep(pres + 0.0015, pres - 0.0015, dir.y) * step(0.0005, pres));
+  return c;
+}
+
 vec3 cielDuSoir(vec3 dir, float fin) {
+  if (uCielMode > 1.5) return cielPolaire(dir, fin);
+  if (uCielMode > 0.5) return cielDeNuit(dir, fin);
   float h = max(dir.y, 0.0);
   vec3 sun = normalize(uSoleilDir);
   float s = sat(dot(dir, sun));
@@ -175,6 +271,10 @@ const SURFACE_VS = /* glsl */`
 #ifdef COULEUR
 attribute vec4 couleur;
 #endif
+#ifdef ECLAIRE
+attribute vec3 lumiere;
+varying vec3 vLum;
+#endif
 uniform float uBendAmp; uniform float uBendPhase; uniform float uSway;
 #ifdef NAO
 attribute vec3 repos; attribute vec3 normaleRepos; attribute float partie;
@@ -213,6 +313,9 @@ void main() {
     ws.x += sin(t + o.x * 0.35 + o.z * 0.27 + o.y * 0.45) * sway;
     ws.z += cos(t * 0.8 + o.z * 0.31 - o.y * 0.35) * sway * 0.7;
   #endif
+  #ifdef ECLAIRE
+    vLum = lumiere;
+  #endif
   vTeinte = vec3(1.0);
   #ifdef USE_INSTANCING_COLOR
     vTeinte = instanceColor;
@@ -227,6 +330,10 @@ const SURFACE_FS = /* glsl */`
 uniform sampler2D map; uniform vec3 uTeinte; uniform vec3 uEmission;
 uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite; uniform float uTranslu;
 uniform sampler2D uGrain; uniform float uGrainF;
+uniform float uLueur; uniform vec3 uAppoint;
+#ifdef ECLAIRE
+varying vec3 vLum;
+#endif
 uniform vec4 uYeuxPos;   // demi-écart, hauteur, avancée, rayon des yeux
 uniform float uYeuxAxe;  // au repos, l'oeil regarde un peu vers l'extérieur
 uniform vec3 uRegard;    // où regarde Nao : à sa gauche, vers le haut, et à quel point ses deux yeux fixent le même point
@@ -259,10 +366,49 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil, out float lueur) {
   vec3 c = mix(dos, fonce, smoothstep(0.35, 1.0, n.y) * 0.55 * corps);
   // Les nageoires foncent vers la pointe.
   c = mix(c, fonce * 0.88, (1.0 - corps) * 0.55);
+  // Les motifs du Garage (uRobeFx.y, voir js/garage.js) : 0 uni, 1 points lumineux, 2 rayures, 3 taches, 4 écailles,
+  // 5 dégradé, 6 dégradé étoilé, 7 dégradé parcouru d'une onde de lumière. La robe d'origine ne passe dans aucun de ces « if ».
+  float tour = 0.0;                                        // l'angle autour du corps : 0 sur l'échine, ±pi sous le ventre
+  if (uRobeFx.y > 2.5) tour = atan(p.x, p.y - 0.085);
+  // Dégradé : la couleur glisse du nez (dos) à la queue (dos foncé), et la frontière ondule autour du corps.
+  if (uRobeFx.y > 4.5) {
+    float pente = smoothstep(0.70, -0.85, p.z + 0.10 * sin(tour * 2.0 + p.z * 5.0));
+    vec3 teinte = mix(dos, fonce, pente);
+    c = mix(teinte, teinte * 0.70, smoothstep(0.35, 1.0, n.y) * 0.45 * corps);
+    c = mix(c, teinte * 0.80, (1.0 - corps) * 0.55);
+  }
   // Rayures : des bandes sombres qui descendent du dos et s'effacent sur le flanc.
-  if (uRobeFx.y > 1.5) {
+  if (uRobeFx.y > 1.5 && uRobeFx.y < 2.5) {
     float bande = smoothstep(0.25, 0.75, sin(p.z * 15.0 + t * 1.6 + sin(p.z * 4.0) * 0.8)) * smoothstep(-0.05, 0.75, t) * corps;
     c = mix(c, fonce * 0.7, bande * 0.8);
+  }
+  // Taches : de larges taches de la couleur foncée, semées sur le dos et les flancs, chacune à sa taille.
+  if (uRobeFx.y > 2.5 && uRobeFx.y < 3.5) {
+    vec2 gt = vec2(p.z * 2.6, tour * 1.15);
+    gt.x += 0.5 * floor(gt.y);                             // une rangée sur deux est décalée
+    vec2 ct = floor(gt);
+    float ht = hasard(ct);
+    vec2 ecart = fract(gt) - 0.5 + (vec2(hasard(ct + 1.3), hasard(ct + 5.9)) - 0.5) * 0.30;
+    float tache = smoothstep(0.30, 0.24, length(ecart) / (0.55 + 0.45 * ht) + 0.04 * sin(p.z * 23.0 + tour * 5.0)) * step(0.20, ht) * corps;
+    c = mix(mix(c, dos, 0.6 * corps), fonce, tache * 0.92);
+  }
+  // Écailles : des rangées en quinconce qui se recouvrent comme des tuiles, du nez vers la queue. Le bord libre de chacune
+  // est ourlé de sombre, et chacune prend à son tour un reflet de la couleur de la flamme.
+  if (uRobeFx.y > 3.5 && uRobeFx.y < 4.5) {
+    vec2 ge = vec2(-p.z * 14.0, tour * 2.228);             // 14 écailles autour du corps, 14 rangées par mètre
+    float net = 1.0 - smoothstep(0.30, 0.75, fwidth(ge.x)); // de loin, les écailles se fondent au lieu de scintiller
+    float rang = floor(ge.x);
+    ge.y += 0.5 * rang;
+    vec2 ce = vec2(rang, floor(ge.y)), de = vec2(fract(ge.x), fract(ge.y) - 0.5);
+    float rho = length(de * vec2(1.0, 2.0));               // 0 au coeur de l'écaille, 1 sur son bord
+    if (rho > 1.0) {                                       // ici dépasse l'écaille de la rangée suivante, glissée dessous
+      float cs = de.y > 0.0 ? 0.5 : -0.5;
+      rho = length((de - vec2(1.0, cs)) * vec2(1.0, 2.0));
+      ce += vec2(1.0, cs + 0.5);
+    }
+    float eclat = 0.5 + 0.5 * sin(uTemps * 1.7 + hasard(ce) * 31.0);
+    c = mix(c, lin(uFlamme), smoothstep(0.75, 0.15, rho) * (0.10 + 0.55 * eclat * eclat) * corps * net);
+    c = mix(c, fonce * 0.72, smoothstep(0.62, 1.0, rho) * 0.66 * corps * net);
   }
 
   // Ventre : la frontière ondule doucement et remonte sous la gorge.
@@ -281,8 +427,9 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil, out float lueur) {
   c = mix(c, lin(uFlamme), flamme * (1.0 - ventre) * 0.92);
   c = mix(c, dos, creux * flamme * (1.0 - ventre) * 0.75);
   lueur = flamme * (1.0 - ventre) * (1.0 - creux * 0.75);
-  // Points lumineux : des grains de lumière semés sur le dos, comme chez les bêtes des grands fonds.
-  if (uRobeFx.y > 0.5 && uRobeFx.y < 1.5) {
+  // Points lumineux : des grains de lumière semés sur le dos, comme chez les bêtes des grands fonds
+  // (le dégradé étoilé y sème ses étoiles).
+  if ((uRobeFx.y > 0.5 && uRobeFx.y < 1.5) || (uRobeFx.y > 5.5 && uRobeFx.y < 6.5)) {
     vec2 g = vec2(p.z * 11.0, t * 3.2 + sign(p.x) * 7.0);
     vec2 cellule = floor(g), dans = fract(g) - 0.5;
     float h = hasard(cellule);
@@ -290,6 +437,12 @@ vec3 robeNao(vec3 p, vec3 n, out float oeil, out float lueur) {
     point *= corps * (1.0 - ventre) * (1.0 - flamme) * smoothstep(-0.2, 0.3, t);
     c = mix(c, lin(uFlamme), point * 0.8);
     lueur = max(lueur, point * (0.6 + 0.4 * sin(uTemps * 2.2 + h * 40.0)));
+  }
+  // Onde de lumière : une vague claire court du nez à la queue, sans s'arrêter.
+  if (uRobeFx.y > 6.5) {
+    float onde = pow(0.5 + 0.5 * sin(p.z * 4.5 + uTemps * 4.0), 6.0) * corps * (1.0 - ventre);
+    c = mix(c, lin(uFlamme), onde * 0.35);
+    lueur = max(lueur, onde * 0.8);
   }
 
   oeil = 0.0;
@@ -384,7 +537,21 @@ void main() {
     albedo *= 1.0 - vCol.a * 0.13 * smoothstep(0.25, 0.95, rides);
   #endif
   vec3 c = eclairer(albedo, n, vPos, V, uCaust, uRim) + uEmission;
+  #ifdef LUEUR
+    // Ce qui luit de lui-même (lampions, mousses, coraux de nuit, cristaux) : le poids est peint sommet par sommet.
+    float lu = vCol.a;
+    #ifdef SOUPLE
+      lu = lu * lu * lu; // sur ce qui se balance, le poids sert aux deux : seule la pointe éclaire vraiment
+    #endif
+    c += albedo * lu * uLueur * mix(1.0, 0.45, step(0.0, vPos.y));
+  #endif
+  #ifdef ECLAIRE
+    // La lumière que les lampions jettent sur le fond, peinte dans le maillage.
+    vec3 lum = pow(vLum, vec3(2.2));
+    c += lum * (albedo * 0.9 + 0.20) * uLueur * 0.5;
+  #endif
   #ifdef NAO
+    c += albedo * uAppoint;
     // Peau mouillée : un reflet net du côté de la lumière, plus vif sur l'oeil.
     vec3 Lb = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8));
     float ref = pow(sat(dot(n, normalize(Lb + V))), mix(46.0, 120.0, oeil));
@@ -411,6 +578,8 @@ function surface(o = {}) {
   if (o.fond) defines.FOND = 1;
   if (o.nao) defines.NAO = 1;
   if (o.grain) defines.GRAIN = 1;
+  if (o.lueur) defines.LUEUR = 1;
+  if (o.eclaire) defines.ECLAIRE = 1;
   return new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -515,6 +684,7 @@ function geometrie(tab) {
   g.setAttribute('position', new THREE.BufferAttribute(tab.positions, 3));
   g.setAttribute('couleur', new THREE.BufferAttribute(tab.couleurs, 4, true));
   if (tab.normales) g.setAttribute('normal', new THREE.BufferAttribute(tab.normales, 3));
+  if (tab.lumieres) g.setAttribute('lumiere', new THREE.BufferAttribute(tab.lumieres, 3, true));
   if (tab.indices) g.setIndex(new THREE.BufferAttribute(tab.indices, 1));
   g.computeBoundingSphere();
   return g;
@@ -538,8 +708,11 @@ export function poser(obj, x, y, z, yaw, pitch, roll) {
 }
 
 export class Rendu {
-  constructor(canvas, piste) {
+  constructor(canvas, piste, mer = 'recif') {
     this.piste = piste;
+    this.merId = mer;
+    this.amb = ambiance(mer);
+    this.portee = 80; // au-delà, sous l'eau, le décor est noyé dans la brume : on ne l'affiche pas
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', alpha: false });
     this.pixelRatio = dpr;
@@ -553,6 +726,7 @@ export class Rendu {
     U.uGrain.value = imageGrain();
     this.construireMonde();
     this.construireHalo();
+    this.construireSonar();
     this.redimensionner();
   }
 
@@ -586,28 +760,13 @@ export class Rendu {
     }));
     ciel.frustumCulled = false;
     ciel.renderOrder = -100;
+    this.ciel = ciel;
     scene.add(ciel);
 
-    // Décor fabriqué par le code
-    const decor = construireDecor(this.piste);
-    this.triangles = decor.triangles;
-    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55 });
-    const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
-    const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true });
-    const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1, grain: 1 });
-    const matLames = surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true, grain: 0.45 });
-    const matArche = surface({ couleur: true, caust: 0.5, rim: 0.3, lisse: 1, double: true, grain: 1 });
-    decor.dalles.forEach((d) => scene.add(new THREE.Mesh(geometrie(d), matFond)));
-    scene.add(new THREE.Mesh(geometrie(decor.arches), matArche));
-    // Le décor est rangé par portions de circuit : on n'affiche que celles qui sont à portée de vue.
-    this.secteurs = decor.secteurs.map((s) => {
-      const groupe = new THREE.Group();
-      const ajouter = (tab, mat) => { if (tab.positions.length) groupe.add(new THREE.Mesh(geometrie(tab), mat)); };
-      ajouter(s.solide, matSolide); ajouter(s.souple, matSouple); ajouter(s.lisse, matLisse); ajouter(s.lames, matLames);
-      scene.add(groupe);
-      const boule = new THREE.Box3().setFromObject(groupe).getBoundingSphere(new THREE.Sphere());
-      return { groupe, centre: boule.center, rayon: boule.radius };
-    });
+    // Tout ce qui appartient à la mer en cours (décor, rayons, anneaux, élans) vit dans un groupe : on le refait en changeant de mer.
+    this.mer = new THREE.Group();
+    scene.add(this.mer);
+    this.construireDecorMer();
 
     // Surface de l'eau
     const eau = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
@@ -668,15 +827,11 @@ export class Rendu {
     this.eau = eau;
     scene.add(eau);
 
-    this.construireLumieres();
-    this.construireAnneaux();
-    this.construireFleches();
-    this.construireCourant();
     this.construirePlancton();
     this.construireFilets();
     this.construireParticules();
-    // Veines de courant, perles et lucioles (js/elans.js) : elles puisent dans la réserve de particules.
-    this.elans = new Elans(THREE, scene, U, COMMUN, this.piste, (...a) => this.emettre(...a));
+    this.appliquerAmbiance(this.amb);
+    this.construireMer();
 
     // Ombre de Nao sur le fond : aide à juger la hauteur de nage.
     const ombreTex = toile(64, 64, (g) => {
@@ -689,9 +844,142 @@ export class Rendu {
     scene.add(this.ombre);
   }
 
+  /** Le décor de la mer en cours, fabriqué par le code. */
+  construireDecorMer() {
+    const groupe = this.mer, R = this.amb.decor || null, libre = !!R;
+    const decor = construireDecor(this.piste, R);
+    this.triangles = decor.triangles;
+    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55, eclaire: !!decor.lueurs });
+    const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
+    const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true, lueur: libre });
+    const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1, grain: 1, lueur: libre });
+    const matLames = surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true, grain: 0.45, lueur: libre });
+    const matArche = surface({ couleur: true, caust: 0.5, rim: 0.3, lisse: 1, double: true, grain: 1, lueur: libre });
+    decor.dalles.forEach((d) => groupe.add(new THREE.Mesh(geometrie(d), matFond)));
+    groupe.add(new THREE.Mesh(geometrie(decor.arches), matArche));
+    // Le décor est rangé par portions de circuit : on n'affiche que celles qui sont à portée de vue.
+    this.secteurs = decor.secteurs.map((s) => {
+      const g = new THREE.Group();
+      const ajouter = (tab, mat) => { if (tab.positions.length) g.add(new THREE.Mesh(geometrie(tab), mat)); };
+      ajouter(s.solide, matSolide); ajouter(s.souple, matSouple); ajouter(s.lisse, matLisse); ajouter(s.lames, matLames);
+      groupe.add(g);
+      const boule = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere());
+      return { groupe: g, centre: boule.center, rayon: boule.radius };
+    });
+    this.lampions = null;
+    if (decor.feux && decor.feux.length) this.construireLampions(decor.feux);
+  }
+
+  /** Les fruits de lumière des lampions : une image lumineuse par lampion, qui se balance comme sa tige.
+      feux : x, y, z, rouge, vert, bleu, taille (m), phase, à la suite. */
+  construireLampions(feux) {
+    const n = feux.length / 8, pos = new Float32Array(n * 3), teinte = new Float32Array(n * 3), info = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      pos.set(feux.subarray(i * 8, i * 8 + 3), i * 3);
+      teinte.set(feux.subarray(i * 8 + 3, i * 8 + 6), i * 3);
+      info.set(feux.subarray(i * 8 + 6, i * 8 + 8), i * 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('teinte', new THREE.BufferAttribute(teinte, 3));
+    g.setAttribute('aInfo', new THREE.BufferAttribute(info, 2));
+    this.lampions = new THREE.Points(g, new THREE.ShaderMaterial({
+      uniforms: { ...U, uEchelle: { value: 600 } },
+      vertexShader: /* glsl */`
+        attribute vec3 teinte; attribute vec2 aInfo; uniform float uEchelle;
+        varying vec3 vT; varying float vVis; varying float vPh;
+        ${COMMUN}
+        void main() {
+          // Le même balancement que le bout de la tige (matière des lames, poids 0,5).
+          vec3 p = position;
+          float t = uTemps * 1.1;
+          p.x += sin(t + p.x * 0.35 + p.z * 0.27 + p.y * 0.45) * 0.3;
+          p.z += cos(t * 0.8 + position.z * 0.31 - position.y * 0.35) * 0.21;
+          vec4 mv = viewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = min(aInfo.x * 2.9 * uEchelle / max(-mv.z, 0.5), 260.0);
+          vVis = visibilite(p);
+          vT = pow(teinte, vec3(2.2)); vPh = aInfo.y;
+        }`,
+      fragmentShader: /* glsl */`
+        uniform float uTemps;
+        varying vec3 vT; varying float vVis; varying float vPh;
+        void main() {
+          vec2 q = (gl_PointCoord - 0.5) * 2.0;
+          vec2 e = q / vec2(0.30, 0.37);
+          float corps = smoothstep(1.0, 0.80, length(e));
+          float cotes = 0.86 + 0.14 * cos(e.x * 8.0);                    // les côtes de papier
+          float coeur = exp(-dot(e, e) * 1.5);
+          float halo = pow(max(0.0, 1.0 - length(q)), 2.4) * 0.30;
+          float bat = 0.88 + 0.12 * sin(uTemps * 2.1 + vPh * 6.283);
+          vec3 c = vT * (corps * cotes * (0.55 + 1.2 * coeur) + halo) * bat + vec3(1.0, 0.93, 0.74) * coeur * corps * 0.5;
+          gl_FragColor = vec4(c * vVis, 1.0);
+          #include <colorspace_fragment>
+        }`,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+    }));
+    this.lampions.frustumCulled = false;
+    this.lampions.renderOrder = 12;
+    this.mer.add(this.lampions);
+  }
+
+  /** Ce qui se pose sur le circuit en cours : rayons de lumière, anneaux, flèches et courant du récif, veines et perles. */
+  construireMer() {
+    this.construireLumieres();
+    this.construireAnneaux();
+    if (this.merId === 'recif') { this.construireFleches(); this.construireCourant(); }
+    // Veines de courant, perles et lucioles (js/elans.js) : elles puisent dans la réserve de particules.
+    this.elans = new Elans(THREE, this.mer, U, COMMUN, this.piste, (...a) => this.emettre(...a));
+  }
+
+  /** Règle la lumière, l'eau et le ciel sur l'ambiance d'une mer (js/ambiances.js). */
+  appliquerAmbiance(a) {
+    this.amb = a;
+    const s = a.soleil, c = (v) => peinte(v[0], v[1], v[2]);
+    SOLEIL.set(-Math.cos(s.hauteur * DEG) * Math.sin(s.cap * DEG), Math.sin(s.hauteur * DEG), Math.cos(s.hauteur * DEG) * Math.cos(s.cap * DEG)).normalize();
+    U.uSoleilCouleur.value.copy(c(s.couleur)).multiplyScalar(s.force);
+    AMB.eauHaut.setRGB(...a.eauHaut, THREE.LinearSRGBColorSpace); AMB.eauBas.setRGB(...a.eauBas, THREE.LinearSRGBColorSpace);
+    AMB.airHaut.setRGB(...a.airHaut, THREE.LinearSRGBColorSpace); AMB.airBas.setRGB(...a.airBas, THREE.LinearSRGBColorSpace);
+    U.uAmbHaut.value.copy(this._sousEau ? AMB.eauHaut : AMB.airHaut);
+    U.uAmbBas.value.copy(this._sousEau ? AMB.eauBas : AMB.airBas);
+    U.uEauClaire.value.copy(c(a.eauClaire)); U.uEauProfonde.value.copy(c(a.eauProfonde)); U.uBrumeAir.value.copy(c(a.brumeAir));
+    U.uBrume.value.set(a.brume[0], a.brume[1]);
+    U.uCaustTeinte.value.set(a.caustiques[0], a.caustiques[1], a.caustiques[2]);
+    U.uCielMode.value = a.ciel;
+    U.uLueur.value = a.lueur || 0;
+    const ap = a.appoint || [0, 0, 0];
+    U.uAppoint.value.set(ap[0], ap[1], ap[2]);
+    this.portee = 1.84 / a.brume[0];
+    const uc = this.ciel.material.uniforms, ue = this.eau.material.uniforms;
+    uc.uBas.value.copy(c(a.cielBas)); uc.uSoleilCiel.value.copy(c(a.cielSoleil));
+    ue.uPeuProfond.value.copy(c(a.eau.peuProfond)); ue.uCielHorizon.value.copy(c(a.eau.horizon)); ue.uCielHaut.value.copy(c(a.eau.haut)); ue.uSoleilCiel.value.copy(c(a.eau.soleil));
+    const p = a.plancton || [0.8, 1.0, 1.0, 0.55];
+    this.plancton.material.uniforms.uTeinteP.value.set(p[0] * p[3], p[1] * p[3], p[2] * p[3]);
+  }
+
+  /** Passe à une autre mer : le circuit a déjà été choisi (choisirCircuit), « piste » est sa ligne idéale.
+      Le décor, les anneaux et les élans sont refaits sur place ; Nao, l'eau et le ciel restent, seule leur lumière change. */
+  changerMer(id, piste) {
+    this.piste = piste;
+    this.merId = id;
+    this.mer.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      const m = o.material;
+      if (m) (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose());
+    });
+    this.scene.remove(this.mer);
+    this.mer = new THREE.Group();
+    this.scene.add(this.mer);
+    this.appliquerAmbiance(ambiance(id));
+    this.construireDecorMer();
+    this.construireMer();
+    this.rayons.visible = this._sousEau;
+    if (this.vie && this.vie.changer) this.vie.changer(piste, id).catch((e) => console.warn('vie de la mer absente :', e.message));
+  }
+
   /** Rayons de lumière qui descendent de la surface. */
   construireLumieres() {
-    const tex = toile(64, 128, (g, w, h) => {
+    const tex = this.texRayon = this.texRayon || toile(64, 128, (g, w, h) => {
       const img = g.createImageData(w, h);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const u = x / (w - 1) * 2 - 1, v = y / (h - 1);
@@ -722,10 +1010,11 @@ export class Rendu {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setAttribute('aPhase', new THREE.Float32BufferAttribute(ph, 1));
-    const m = new THREE.Mesh(g, additif(tex, peinte(1, 0.97, 0.78).multiplyScalar(0.11), { scint: 0.5 }));
+    const ry = this.amb.rayons;
+    const m = new THREE.Mesh(g, additif(tex, peinte(ry.couleur[0], ry.couleur[1], ry.couleur[2]).multiplyScalar(ry.force), { scint: 0.5 }));
     m.renderOrder = 10;
     this.rayons = m;
-    this.scene.add(m);
+    this.mer.add(m);
   }
 
   /** Anneaux de course : un boudin de verre irisé, comme une grande bulle, cerclé de petites bulles qui montent. */
@@ -764,7 +1053,7 @@ export class Rendu {
       groupe.add(anneau, halo);
       groupe.position.set(a.p.x, a.p.y, a.p.z);
       groupe.lookAt(a.p.x + a.t.x, a.p.y + a.t.y, a.p.z + a.t.z);
-      this.scene.add(groupe);
+      this.mer.add(groupe);
       // Deux directions dans le plan de l'anneau, pour y semer des bulles.
       const t = new THREE.Vector3(a.t.x, a.t.y, a.t.z).normalize();
       const u = new THREE.Vector3().crossVectors(t, haut).normalize(), v = new THREE.Vector3().crossVectors(u, t);
@@ -774,7 +1063,7 @@ export class Rendu {
 
   /** Flèches lumineuses : courant porteur (bleu) et raccourci (rouge). */
   construireFleches() {
-    const tex = toile(128, 64, (g, w, h) => {
+    const tex = this.texFleche = this.texFleche || toile(128, 64, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       g.strokeStyle = '#fff'; g.lineWidth = 11; g.lineCap = 'round'; g.lineJoin = 'round';
       for (let i = 0; i < 2; i++) {
@@ -810,7 +1099,7 @@ export class Rendu {
       g.setAttribute('aPhase', new THREE.Float32BufferAttribute(l.ph, 1));
       const m = new THREE.Mesh(g, l.mat);
       m.renderOrder = 12;
-      this.scene.add(m);
+      this.mer.add(m);
     }
   }
 
@@ -855,7 +1144,7 @@ export class Rendu {
     }));
     m.frustumCulled = false;
     m.renderOrder = 12;
-    this.scene.add(m);
+    this.mer.add(m);
   }
 
   /** Traits de vitesse : de fins rubans d'eau autour de la caméra, qui s'étirent le long de la route quand Nao file. */
@@ -928,7 +1217,7 @@ export class Rendu {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('aTaille', new THREE.BufferAttribute(taille, 1));
     this.plancton = new THREE.Points(g, new THREE.ShaderMaterial({
-      uniforms: { ...U, uEchelle: { value: 600 } },
+      uniforms: { ...U, uEchelle: { value: 600 }, uTeinteP: { value: new THREE.Vector3(0.8 * 0.55, 0.55, 0.55) } },
       vertexShader: /* glsl */`
         attribute float aTaille; uniform float uEchelle; uniform float uTemps; varying float vA;
         void main() {
@@ -942,10 +1231,10 @@ export class Rendu {
           vA = smoothstep(22.0, 10.0, d) * smoothstep(0.5, 1.6, d) * step(p.y, -0.05) * step(cameraPosition.y, 0.0);
         }`,
       fragmentShader: /* glsl */`
-        varying float vA;
+        varying float vA; uniform vec3 uTeinteP;
         void main() {
           float r = length(gl_PointCoord - 0.5) * 2.0;
-          gl_FragColor = vec4(vec3(0.8, 1.0, 1.0) * smoothstep(1.0, 0.1, r) * vA * 0.55, 1.0);
+          gl_FragColor = vec4(uTeinteP * smoothstep(1.0, 0.1, r) * vA, 1.0);
           #include <colorspace_fragment>
         }`,
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
@@ -955,17 +1244,20 @@ export class Rendu {
     this.scene.add(this.plancton);
   }
 
-  /** Bulles et gouttes : une réserve de points animés un par un. */
+  /** Bulles, gouttes et sillages du Garage : une réserve de points animés un par un.
+      Sortes : 0 bulle, 1 goutte, 2 luciole, 3 étoile, 4 pétale, 5 flocon, 6 arc-en-ciel, 7 comète. */
   construireParticules() {
     const n = 720;
     const g = new THREE.BufferGeometry();
-    const pos = new Float32Array(n * 3).fill(-999), info = new Float32Array(n * 3);
+    const pos = new Float32Array(n * 3).fill(-999), info = new Float32Array(n * 3), tour = new Float32Array(n);
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('aInfo', new THREE.BufferAttribute(info, 3)); // taille, opacité, sorte
+    g.setAttribute('aTour', new THREE.BufferAttribute(tour, 1)); // l'angle des pétales et des flocons, qui tournent sur eux-mêmes
     const pts = new THREE.Points(g, new THREE.ShaderMaterial({
       uniforms: { ...U, uEchelle: { value: 600 } },
       vertexShader: /* glsl */`
-        attribute vec3 aInfo; uniform float uEchelle; varying float vA; varying float vSorte; varying float vHasard;
+        attribute vec3 aInfo; attribute float aTour; uniform float uEchelle;
+        varying float vA; varying float vSorte; varying float vHasard; varying float vRang; varying vec2 vTour;
         void main() {
           vec4 mv = viewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
@@ -974,13 +1266,15 @@ export class Rendu {
           vA = aInfo.y * smoothstep(0.7, 1.8, d); // pas de grosse bulle collée à l'objectif
           vSorte = aInfo.z;
           vHasard = fract(float(gl_VertexID) * 0.6180339);
+          vRang = fract(float(gl_VertexID) / 72.0);  // l'ordre d'émission : l'arc-en-ciel y prend sa couleur
+          vTour = vec2(cos(aTour), sin(aTour));
         }`,
       fragmentShader: /* glsl */`
-        varying float vA; varying float vSorte; varying float vHasard;
+        varying float vA; varying float vSorte; varying float vHasard; varying float vRang; varying vec2 vTour;
         void main() {
           vec2 q = gl_PointCoord - 0.5;
           float r = length(q) * 2.0;
-          vec3 teinte; float a;
+          vec3 teinte; float a; float peint = 0.0; // 1 : de la matière, qui cache ce qu'il y a derrière ; 0 : de la lumière, qui s'y ajoute (et finit blanche)
           if (vSorte < 1.5) {
             // Bulle ou goutte : un cercle fin et un reflet.
             float bord = smoothstep(0.6, 0.88, r) * smoothstep(1.0, 0.9, r);
@@ -991,22 +1285,50 @@ export class Rendu {
             // Luciole : un coeur vif dans un halo doux.
             a = smoothstep(1.0, 0.0, r) * 0.55 + smoothstep(0.4, 0.0, r) * 1.0;
             teinte = mix(vec3(0.55, 1.0, 0.10), vec3(1.0, 0.78, 0.12), vHasard);
-          } else {
+          } else if (vSorte < 3.5) {
             // Étoile à quatre branches.
             vec2 b = abs(q) * 2.0;
             float branches = smoothstep(0.0, 0.45, 1.0 - (sqrt(b.x) + sqrt(b.y)));
             a = branches * 0.95 + smoothstep(0.30, 0.0, r) * 0.35;
             teinte = vHasard < 0.4 ? vec3(1.0, 0.36, 0.78) : vHasard < 0.8 ? vec3(0.30, 0.85, 1.0) : vec3(1.0, 0.95, 0.75);
+          } else if (vSorte < 4.5) {
+            // Pétale : une amande qui tourne sur elle-même, rose, corail ou crème, avec sa nervure claire.
+            vec2 pq = vec2(q.x * vTour.x + q.y * vTour.y, q.y * vTour.x - q.x * vTour.y);
+            float amande = length(pq * vec2(1.0, 2.3)) * 2.0;
+            a = smoothstep(1.0, 0.80, amande);
+            teinte = vHasard < 0.45 ? vec3(0.98, 0.30, 0.48) : vHasard < 0.8 ? vec3(0.98, 0.26, 0.20) : vec3(1.0, 0.72, 0.60);
+            teinte = mix(teinte * 0.80, min(teinte * 1.25 + 0.06, 1.0), smoothstep(0.20, 0.0, abs(pq.y)));
+            peint = 1.0;
+          } else if (vSorte < 5.5) {
+            // Flocon : six branches fines autour d'un coeur clair.
+            vec2 fq = vec2(q.x * vTour.x + q.y * vTour.y, q.y * vTour.x - q.x * vTour.y);
+            float trait = min(abs(fq.y), min(abs(dot(fq, vec2(0.866, -0.5))), abs(dot(fq, vec2(0.866, 0.5)))));
+            a = min(1.0, smoothstep(0.10, 0.02, trait) * smoothstep(1.0, 0.55, r) * 0.9 + smoothstep(0.40, 0.0, r) * 0.45);
+            teinte = mix(vec3(0.36, 0.70, 1.0), vec3(0.86, 0.96, 1.0), vHasard);
+            peint = 0.85;
+          } else if (vSorte < 6.5) {
+            // Arc-en-ciel : un disque doux dont la couleur suit l'ordre d'émission, d'où un ruban de toutes les couleurs.
+            a = smoothstep(1.0, 0.25, r) * 0.75;
+            teinte = pow(0.5 + 0.5 * cos(6.2832 * (vRang + vec3(0.0, 0.33, 0.67))), vec3(1.6)) + 0.02;
+            peint = 0.9;
+          } else {
+            // Comète : un coeur blanc, une croix de lumière, un halo d'or.
+            float croix = smoothstep(0.10, 0.0, min(abs(q.x), abs(q.y))) * smoothstep(1.0, 0.15, r);
+            a = min(1.0, smoothstep(0.55, 0.0, r) * 0.75 + croix * 0.5 + smoothstep(1.0, 0.0, r) * 0.22);
+            teinte = mix(vec3(1.0, 0.36, 0.03), vec3(1.0, 0.80, 0.34), smoothstep(0.45, 0.0, r));
+            peint = 0.8;
           }
-          gl_FragColor = vec4(teinte * a * vA, 1.0);
+          gl_FragColor = vec4(peint > 0.0 ? teinte : teinte * a * vA, 1.0);
           #include <colorspace_fragment>
+          gl_FragColor = peint > 0.0 ? vec4(gl_FragColor.rgb, peint) * (a * vA) : vec4(gl_FragColor.rgb, 0.0);
         }`,
-      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+      // Couleur + fond × (1 - alpha) : alpha nul pour la lumière (elle s'ajoute), presque plein pour un pétale ou un flocon (ils cachent).
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, transparent: true, depthWrite: false,
     }));
     pts.frustumCulled = false;
     pts.renderOrder = 14;
     this.scene.add(pts);
-    this.particules = { n, pos, info, g, pts, vx: new Float32Array(n), vy: new Float32Array(n), vz: new Float32Array(n), vie: new Float32Array(n), duree: new Float32Array(n), taille: new Float32Array(n), type: new Uint8Array(n), suivant: 0 };
+    this.particules = { n, pos, info, tour, g, pts, vx: new Float32Array(n), vy: new Float32Array(n), vz: new Float32Array(n), vie: new Float32Array(n), duree: new Float32Array(n), taille: new Float32Array(n), type: new Uint8Array(n), suivant: 0 };
   }
 
   /** Halo lumineux : les zones les plus claires de l'image débordent doucement sur leurs voisines.
@@ -1046,6 +1368,77 @@ export class Rendu {
         void main() { gl_FragColor = vec4(texture2D(tSrc, vUv).rgb * uForce, 1.0); }`,
         { tSrc: { value: null }, uForce: { value: 0.42 } }, { blending: THREE.AdditiveBlending, transparent: true }),
     };
+  }
+
+  /** Le sonar de Nao, pendant la Traque : un hublot qui montre la créature dans son dos. La scène n'y est pas dessinée une
+      deuxième fois : rien que la bête, sur un fond d'eau. Coût : ses 1 600 triangles et un petit carré de pixels.
+      Le jeu remplit actif, x, y, taille (pixels de la page, depuis le coin haut gauche). */
+  construireSonar() {
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const uniforms = { ...U, uAvant: { value: new THREE.Vector3(0, 0, 1) }, uDroite: { value: new THREE.Vector3(1, 0, 0) }, uDessus: { value: new THREE.Vector3(0, 1, 0) }, uTan: { value: 0.2 }, uPres: { value: 0 } };
+    const fond = new THREE.Mesh(tri, new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */`varying vec2 vQ; void main() { vQ = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: /* glsl */`
+        uniform vec3 uAvant; uniform vec3 uDroite; uniform vec3 uDessus; uniform float uTan; uniform float uPres;
+        varying vec2 vQ;
+        ${COMMUN}
+        void main() {
+          float r = length(vQ);
+          // Hors du rond, l'image du jeu reste, et une profondeur nulle empêche la bête d'en déborder.
+          if (r > 1.0) { gl_FragColor = vec4(0.0); gl_FragDepth = 0.0; return; }
+          vec3 c = couleurEau(normalize(uAvant + (uDroite * vQ.x + uDessus * vQ.y) * uTan)) * 0.75 + mix(vec3(0.0, 0.085, 0.11), vec3(0.10, 0.03, 0.05), uPres);
+          // L'écho : des ronds qui s'élargissent, de plus en plus serrés quand elle approche.
+          float onde = fract(r * 1.6 - uTemps * (0.5 + uPres));
+          c += mix(vec3(0.10, 0.42, 0.46), vec3(0.60, 0.16, 0.10), uPres) * smoothstep(0.86, 1.0, onde) * (1.0 - r) * 0.9;
+          c *= 1.0 - 0.45 * r * r;
+          gl_FragColor = vec4(etalonner(c), 1.0);
+          #include <colorspace_fragment>
+          gl_FragDepth = 1.0;
+        }`,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, depthFunc: THREE.AlwaysDepth,
+    }));
+    fond.frustumCulled = false; fond.renderOrder = -1;
+    const scene = new THREE.Scene();
+    scene.add(fond);
+    this.sonar = { actif: false, x: 0, y: 0, taille: 0, ecart: 30, scene, uniforms, cam: new THREE.PerspectiveCamera(20, 1, 0.25, 90), bete: null, vise: new THREE.Vector3(), vers: new THREE.Vector3(), ecran: new THREE.Vector2() };
+  }
+
+  dessinerSonar() {
+    const S = this.sonar, modele = this.vie && this.vie.requin, r = this.renderer;
+    if (!modele || !modele.visible || !this.nao || S.taille < 8) return;
+    if (!S.bete || S.bete.geometry !== modele.geometry) { // une autre mer, une autre créature
+      if (S.bete) S.scene.remove(S.bete);
+      S.bete = new THREE.Mesh(modele.geometry, modele.material);
+      S.bete.matrixAutoUpdate = false; S.bete.frustumCulled = false;
+      S.scene.add(S.bete);
+    }
+    S.bete.matrix.copy(modele.matrix); S.bete.matrixWorldNeedsUpdate = true;
+    // Le regard part de Nao, vers la tête de la bête. De loin, il se resserre comme une longue-vue : elle grandit sans jamais être un point.
+    const b = modele.matrix.elements, n = this.nao.matrix.elements, cam = S.cam;
+    S.vise.set(b[12] + b[8] * 1.0, b[13] + b[9] * 1.0 + 0.15, b[14] + b[10] * 1.0);
+    S.vers.set(n[12] - S.vise.x, 0, n[14] - S.vise.z).normalize();
+    cam.position.set(n[12] + S.vers.x * 1.1, Math.min(n[13] + 0.2, -0.5), n[14] + S.vers.z * 1.1);
+    cam.lookAt(S.vise);
+    const tan = clamp01(1 - S.ecart / 34) * 0.19 + 0.06;
+    cam.fov = 2 * Math.atan(tan) / DEG; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    const e = cam.matrixWorld.elements, u = S.uniforms;
+    u.uDroite.value.set(e[0], e[1], e[2]); u.uDessus.value.set(e[4], e[5], e[6]); u.uAvant.value.set(-e[8], -e[9], -e[10]); u.uTan.value = tan;
+    u.uPres.value = clamp01(1.15 - S.ecart / 14);
+    // Le sonar voit mieux que les yeux : la brume s'y lève, et la nuit y est moins noire. Dans le hublot, la bête reste entière.
+    const efface = modele.material.uniforms.uEfface, auto = r.autoClear, brume = U.uBrume.value.x;
+    if (efface) efface.value.set(-2, -1);
+    U.uBrume.value.x = brume * 0.35; U.uAppoint.value.multiplyScalar(2.6);
+    r.getSize(S.ecran);
+    const bas = S.ecran.y - S.y - S.taille;
+    r.autoClear = false;
+    r.setViewport(S.x, bas, S.taille, S.taille); r.setScissor(S.x, bas, S.taille, S.taille); r.setScissorTest(true);
+    r.render(S.scene, cam);
+    r.setScissorTest(false); r.setViewport(0, 0, S.ecran.x, S.ecran.y);
+    r.autoClear = auto;
+    if (efface) efface.value.set(1.6, 4.2);
+    U.uBrume.value.x = brume; U.uAppoint.value.multiplyScalar(1 / 2.6);
   }
 
   get haloActif() { const h = this.halo; return h.voulu && !h.coupe && !h.panne; }
@@ -1096,7 +1489,9 @@ export class Rendu {
     }
   }
 
-  /** type 0 : bulle qui monte ; 1 : goutte qui retombe ; 2 : luciole qui flotte ; 3 : étoile qui reste suspendue. */
+  /** type 0 : bulle qui monte ; 1 : goutte qui retombe ; 2 : luciole qui flotte ; 3 : étoile qui reste suspendue ;
+      4 : pétale et 5 : flocon, qui descendent en tournoyant ; 6 : arc-en-ciel, qui reste sur place et s'étale ;
+      7 : comète, qui s'amenuise en s'éteignant. */
   emettre(x, y, z, vx, vy, vz, taille, duree, type = 0) {
     const P = this.particules, i = P.suivant;
     P.suivant = (i + 1) % P.n;
@@ -1105,10 +1500,12 @@ export class Rendu {
     P.taille[i] = taille; P.duree[i] = duree; P.vie[i] = duree; P.type[i] = type;
   }
 
+  /** Une gerbe : des gouttes (type 1), des bulles (type 0), ou un bouquet d'une sorte de sillage (types 2 à 7). */
   gerbe(x, y, z, nombre, force, type) {
     for (let i = 0; i < nombre; i++) {
       const a = Math.random() * 6.283, r = Math.random();
       if (type === 1) this.emettre(x, 0.05, z, Math.cos(a) * r * force, (0.6 + Math.random()) * force * 1.3, Math.sin(a) * r * force, 0.035 + Math.random() * 0.05, 0.9 + Math.random() * 0.5, 1);
+      else if (type >= 2) this.emettre(x + (Math.random() - 0.5) * 0.4, y + (Math.random() - 0.5) * 0.4, z + (Math.random() - 0.5) * 0.4, Math.cos(a) * r * force, (Math.random() - 0.35) * force, Math.sin(a) * r * force, 0.12 + Math.random() * 0.14, 1.0 + Math.random() * 0.9, type);
       else this.emettre(x + (Math.random() - 0.5) * 0.4, y + (Math.random() - 0.5) * 0.4, z + (Math.random() - 0.5) * 0.4, Math.cos(a) * r * force, (Math.random() - 0.2) * force, Math.sin(a) * r * force, 0.03 + Math.random() * 0.07, 0.7 + Math.random() * 0.8, 0);
     }
   }
@@ -1123,21 +1520,35 @@ export class Rendu {
       if (sorte === 1) P.vy[i] -= 9.81 * dt;
       else {
         // Bulle : elle monte. Luciole : elle flotte en zigzaguant. Étoile : elle reste là et s'éteint.
-        const monte = sorte === 0 ? 0.9 : sorte === 2 ? 0.16 : -0.06, frein = sorte === 0 ? 2.5 : 1.5;
+        // Pétale, flocon : ils descendent en se balançant et en tournant. Arc-en-ciel, comète : ils restent où ils sont nés.
+        const monte = sorte === 0 ? 0.9 : sorte === 2 ? 0.16 : sorte === 4 ? -0.16 : sorte === 5 ? -0.24 : sorte >= 6 ? 0 : -0.06;
+        const frein = sorte === 0 ? 2.5 : sorte === 7 ? 3.2 : 1.5;
         P.vy[i] += (monte - P.vy[i]) * Math.min(1, dt * 3); P.vx[i] *= 1 - Math.min(1, dt * frein); P.vz[i] *= 1 - Math.min(1, dt * frein);
         if (sorte === 2) { P.pos[k] += Math.sin(P.vie[i] * 4.3 + i) * 0.22 * dt; P.pos[k + 2] += Math.cos(P.vie[i] * 3.7 + i * 1.7) * 0.22 * dt; }
+        else if (sorte === 4 || sorte === 5) {
+          P.pos[k] += Math.sin(P.vie[i] * 2.6 + i) * 0.30 * dt; P.pos[k + 2] += Math.cos(P.vie[i] * 2.2 + i * 1.7) * 0.30 * dt;
+          P.tour[i] = i + P.vie[i] * (sorte === 4 ? 2.8 : 1.2) * (i % 2 ? 1 : -1); // une sur deux tourne dans l'autre sens
+        }
       }
       P.pos[k] += P.vx[i] * dt; P.pos[k + 1] += P.vy[i] * dt; P.pos[k + 2] += P.vz[i] * dt;
       const fini = P.vie[i] <= 0 || (sorte !== 1 && P.pos[k + 1] > -0.03) || (sorte === 1 && P.pos[k + 1] < 0 && P.vy[i] < 0);
       if (fini) { P.vie[i] = 0; P.pos[k + 1] = -999; P.info[i * 3 + 1] = 0; continue; }
       const t = P.vie[i] / P.duree[i];
-      P.info[i * 3] = P.taille[i] * (sorte === 0 ? 1.4 - t * 0.4 : sorte === 3 ? 0.5 + t * 0.5 : 1);
-      P.info[i * 3 + 1] = sorte === 1 ? Math.min(1, t * 3) * 0.9 : sorte === 0 ? Math.min(1, t * 3) * 0.75
-        : Math.min(1, t * 2.2) * Math.min(1, (1 - t) * 30) * (0.7 + 0.3 * Math.sin(P.vie[i] * (sorte === 2 ? 7 : 13) + i * 2.4));
+      if (sorte >= 4) {
+        // Les sillages du Garage : l'arc-en-ciel s'étale en s'effaçant, la comète s'amenuise, pétales et flocons gardent leur taille.
+        const fondu = Math.min(1, (1 - t) * 30);
+        P.info[i * 3] = P.taille[i] * (sorte === 6 ? 1.35 - t * 0.35 : sorte === 7 ? 0.3 + t * 0.7 : 1);
+        P.info[i * 3 + 1] = fondu * (sorte === 6 ? Math.min(1, t * 2.2) * 0.8 : sorte === 7 ? Math.min(1, t * 1.5) * (0.78 + 0.22 * Math.sin(P.vie[i] * 17 + i * 2.4)) : Math.min(1, t * 2.2) * 0.9);
+      } else {
+        P.info[i * 3] = P.taille[i] * (sorte === 0 ? 1.4 - t * 0.4 : sorte === 3 ? 0.5 + t * 0.5 : 1);
+        P.info[i * 3 + 1] = sorte === 1 ? Math.min(1, t * 3) * 0.9 : sorte === 0 ? Math.min(1, t * 3) * 0.75
+          : Math.min(1, t * 2.2) * Math.min(1, (1 - t) * 30) * (0.7 + 0.3 * Math.sin(P.vie[i] * (sorte === 2 ? 7 : 13) + i * 2.4));
+      }
       P.info[i * 3 + 2] = sorte;
     }
     P.g.attributes.position.needsUpdate = true;
     P.g.attributes.aInfo.needsUpdate = true;
+    P.g.attributes.aTour.needsUpdate = true;
   }
 
   /** Passe sa robe au rival (même format que celles du Garage, voir js/rivaux.js). */
@@ -1178,9 +1589,9 @@ export class Rendu {
 
   // ------------------------------------------------------------------ modèles
   async charger() {
-    // La vie du récif (poissons, crabes, bateaux, baleine, requin) : si son fichier manque, le jeu se joue sans elle.
+    // La vie de la mer (poissons, bêtes du fond, ce qui flotte, la créature) : si son fichier manque, le jeu se joue sans elle.
     this.vie = new Vie(THREE, this.scene, U, COMMUN, this.piste);
-    this.vie.charger().catch((e) => console.warn('vie du récif absente :', e.message));
+    this.vie.changer(this.piste, this.merId).catch((e) => console.warn('vie de la mer absente :', e.message));
     // Nao : sa forme vient d'un fichier JSON (nez vers +Z, dos vers +Y) ; sa robe est peinte par le shader.
     const rep = await fetch('./modeles/nao.json');
     if (!rep.ok) throw new Error('modèle introuvable : nao');
@@ -1247,6 +1658,7 @@ export class Rendu {
     const echelle = this.hauteurPx / (2 * Math.tan(f * DEG / 2));
     this.plancton.material.uniforms.uEchelle.value = echelle;
     this.particules.pts.material.uniforms.uEchelle.value = echelle;
+    if (this.lampions) this.lampions.material.uniforms.uEchelle.value = echelle;
   }
 
   /** Si le téléphone peine : on retire d'abord le halo, puis on baisse la finesse de l'image. */
@@ -1271,7 +1683,7 @@ export class Rendu {
       this.eau.material.depthWrite = sous;
       this.rayons.visible = sous;
     }
-    for (const s of this.secteurs) s.groupe.visible = !sous || s.centre.distanceTo(cam) < 80 + s.rayon;
+    for (const s of this.secteurs) s.groupe.visible = !sous || s.centre.distanceTo(cam) < this.portee + s.rayon;
     for (let i = 0; i < this.anneaux.length; i++) {
       const a = this.anneaux[i];
       a.pulse = Math.max(0, a.pulse - dt * 2.5);
@@ -1298,6 +1710,7 @@ export class Rendu {
     this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
     if (this.haloActif) this.poserHalo();
+    if (this.sonar.actif) this.dessinerSonar();
   }
 
   placerOmbre(x, y, z) {

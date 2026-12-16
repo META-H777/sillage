@@ -20,8 +20,8 @@ class Fil {
 function paire(versionB = '3') {
   const departs = { a: null, b: null }, dits = { a: [], b: [] };
   const fa = new Fil(0), fb = new Fil(0); fa.autre = fb; fb.autre = fa;
-  const a = new Versus({ version: '3', moi: { nom: 'Romain', robe: 'corail' }, partir: (dans, graine) => { departs.a = { quand: heure + dans, graine }; }, dire: (t) => dits.a.push(t) });
-  const b = new Versus({ version: versionB, moi: { nom: 'PA', robe: 'nao' }, partir: (dans, graine) => { departs.b = { quand: heure + dans, graine }; }, dire: (t) => dits.b.push(t) });
+  const a = new Versus({ version: '3', moi: { nom: 'Azur', robe: 'corail' }, partir: (dans, graine) => { departs.a = { quand: heure + dans, graine }; }, dire: (t) => dits.a.push(t) });
+  const b = new Versus({ version: versionB, moi: { nom: 'Ondine', robe: 'nao' }, partir: (dans, graine) => { departs.b = { quand: heure + dans, graine }; }, dire: (t) => dits.b.push(t) });
   fa.recu = (m) => a.recevoir(m); fb.recu = (m) => b.recevoir(m);
   a.ouvrir(fa, 'ABCDE'); b.rejoindre(fb, 'ABCDE');
   fa.lie = fb.lie = true; a.etat('lie'); b.etat('lie');
@@ -40,14 +40,14 @@ verifier('la même graine donne le même hasard aux deux joueurs', s1.join() ===
 // ---- se trouver, se dire prêt, partir ensemble
 {
   const { a, b, departs } = paire();
-  verifier('les deux joueurs se voient dans le salon', a.phase === 'salon' && b.phase === 'salon' && a.nomLui === 'PA' && b.nomLui === 'Romain' && a.lui.robe === 'nao' && b.lui.robe === 'corail');
+  verifier('les deux joueurs se voient dans le salon', a.phase === 'salon' && b.phase === 'salon' && a.nomLui === 'Ondine' && b.nomLui === 'Azur' && a.lui.robe === 'nao' && b.lui.robe === 'corail');
   a.pret(); avancer(200);
   verifier('un seul prêt ne lance rien', departs.a === null && b.lui.pret === true && a.phase === 'salon');
   b.pret(); avancer(200);
   verifier('les deux prêts : le départ est donné', a.phase === 'course' && b.phase === 'course' && departs.a && departs.b);
   verifier('au même instant et avec le même hasard pour les deux', Math.abs(departs.a.quand - departs.b.quand) < 1 && departs.a.graine === departs.b.graine, 'écart ' + Math.abs(departs.a.quand - departs.b.quand).toFixed(1) + ' ms, marge ' + ELAN + ' ms');
 
-  // ---- la course : Romain nage à 13 m/s, PA à 12 m/s, tout droit ; une image tous les dixièmes de seconde.
+  // ---- la course : Azur nage à 13 m/s, Ondine à 12 m/s, tout droit ; une image tous les dixièmes de seconde.
   let ecA = null, ecB = null, poseB = null;
   for (let k = 1; k <= 300; k++) {
     const t = k * 0.1;
@@ -56,7 +56,7 @@ verifier('la même graine donne le même hasard aux deux joueurs', s1.join() ===
     avancer(100);
     if (k === 200) { ecA = a.ecart(t, 13 * t); ecB = b.ecart(t, 12 * t); poseB = b.pose(t); }
   }
-  // À t = 20 s : Romain est à 260 m, PA à 240 m. PA passera à 260 m à 21,67 s ; Romain était à 240 m à 18,46 s.
+  // À t = 20 s : Azur est à 260 m, Ondine à 240 m. Ondine passera à 260 m à 21,67 s ; Azur était à 240 m à 18,46 s.
   verifier('celui qui est derrière lit son retard', ecB !== null && Math.abs(ecB - (20 - 240 / 13)) < 0.05, ecB === null ? 'rien' : ecB.toFixed(2) + ' s (attendu +1,54)');
   verifier('celui qui est devant lit son avance', ecA !== null && ecA < 0 && Math.abs(ecA + (20 - 240 / 13)) < 0.25, ecA === null ? 'rien' : ecA.toFixed(2) + ' s (attendu vers −1,54)');
   verifier('l\'autre est montré là où il était un quart de seconde plus tôt', poseB && Math.abs(poseB[1] - 13 * (20 - RETARD)) < 0.05 && Math.abs(poseB[7] - 13 * (20 - RETARD)) < 0.05, poseB ? 'x = ' + poseB[1].toFixed(2) : 'rien');

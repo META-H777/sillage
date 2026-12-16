@@ -1,10 +1,16 @@
 // SILLAGE - la partie : boucle de jeu, course, caméra, affichage des infos, sons.
 import { Moteur, commandesVides, clamp, clamp01, lerp, invLerp, deltaAngle, DEG } from './nage.js';
-import { Piste, MONDE, hauteur, distance, veineA, veines, distGalerie, ELAN_ANNEAU, ELAN_PERLE, GLISSE_PERLE } from './recif.js';
+import { Piste, MONDE, hauteur, distance, veineA, veines, dansSecret, choisirCircuit, perlesChasse, ELAN_ANNEAU, ELAN_PERLE, GLISSE_PERLE } from './recif.js';
+import { circuitDe } from './circuits.js';
+import { MERS, mer as merDe } from './mers.js';
+import { Odyssee, EPREUVES, epreuve as epreuveDe, CHASSE, NOMS, CLASSES, seuils, medaillesDe } from './odyssee.js';
+import { Traqueur } from './traque.js';
 import { Pilote } from './pilote.js';
 import { Rendu, poser } from './rendu.js';
 import { Commandes } from './commandes.js';
-import { Garage, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
+import { Garage, GAINS, ROBES, SILLAGES, trouver, gainsCourse } from './garage.js';
+import { Boutique } from './boutique.js';
+import { EcranBoutique, pastilleArticle } from './ecran-boutique.js';
 import { Defis, formatReste } from './defi.js';
 import { Rivaux, RIVAUX, rival, formatAvance } from './rivaux.js';
 import { Predateur, REQUIN } from './predateur.js';
@@ -13,15 +19,17 @@ import { Liaison, nouveauCode, lireCode } from './liaison.js';
 import { Versus, hasardCommun } from './versus.js';
 
 const DT = 1 / 60;
-const TOURS = 3;
 const DECOMPTE = 3;
-const CLE_RECORD = 'sillage.meilleur.recif';
-const CLE_FANTOME = 'sillage.fantome.recif';
+// Chaque mer a son record, son fantôme et son tableau de duels (le récif garde ses clés d'origine).
+const cleRecord = (mer) => 'sillage.meilleur.' + mer, cleFantome = (mer) => 'sillage.fantome.' + mer;
+const cleRivaux = (mer) => (mer === 'recif' ? CLE_RIVAUX : CLE_RIVAUX + '.' + mer);
+const CLE_ODYSSEE = 'sillage.odyssee';
 const CLE_APPRIS = 'sillage.appris';
 const CLE_SON = 'sillage.son';
 const CLE_HALO = 'sillage.halo';
 const CLE_CARNET = 'sillage.carnet';
 const CLE_GARAGE = 'sillage.garage';
+const CLE_BOUTIQUE = 'sillage.boutique'; // les offres du jour et le calendrier des cadeaux
 const CLE_DEFI = 'sillage.defi';
 const CLE_RIVAUX = 'sillage.rivaux';
 const CLE_REQUIN = 'sillage.requin';
@@ -33,18 +41,16 @@ const ADRESSE = 'https://meta-h777.github.io/sillage/';
 const CLE_NAGE = 'sillage.nage', NAGE = '3';
 const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
 const SOURD = /[?&]sourd\b/.test(location.search); // essais du son : tout tourne, rien ne sort des haut-parleurs
-// Temps à battre sur trois tours. Première estimation, à recaler sur les temps des vrais testeurs.
-// Bronze : piloter proprement suffit. Argent : il faut tenir le rythme. Or : une seconde de mieux que le pilote parfait
-// sur la ligne (57 s) : le rythme sans faute ne suffit plus, il faut aller chercher veines, perles ou galerie.
-const MEDAILLES = [{ nom: 'bronze', titre: 'Bronze', temps: 77 }, { nom: 'argent', titre: 'Argent', temps: 66 }, { nom: 'or', titre: 'Or', temps: 56 }];
-const medailles = (t) => (t > 0 ? MEDAILLES.filter((m) => t <= m.temps).length : 0);
+// Les temps à battre de chaque mer sont dans js/mers.js (« epreuves ») ; les règles des médailles dans js/odyssee.js.
+const podiumDe = (mer) => seuils(mer, 'course').map((temps, k) => ({ nom: CLASSES[k], titre: NOMS[k], temps }));
+const majuscule = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 const vibrer = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* pas de vibreur */ } };
 
 const $ = (id) => document.getElementById(id);
 // Une page d'accueil restée en mémoire du navigateur n'a pas les écrans que ce fichier attend : on la recharge une fois.
-if (!document.getElementById('versus')) {
+if (!document.getElementById('versus') || !document.getElementById('carte')) {
   let deja = true;
-  try { deja = sessionStorage.getItem('sillage.rechargee') === 'versus'; sessionStorage.setItem('sillage.rechargee', 'versus'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
+  try { deja = sessionStorage.getItem('sillage.rechargee') === 'carte'; sessionStorage.setItem('sillage.rechargee', 'carte'); } catch (_) { /* pas de mémoire : on ne boucle pas */ }
   if (!deja) location.reload();
 }
 
@@ -64,14 +70,20 @@ const el = {
   versus: $('versus'), ouvrirVersus: $('ouvrir-versus'), versusTitre: $('versus-titre'), versusTexte: $('versus-texte'), versusCode: $('versus-code'),
   versusNomLigne: $('versus-nom-ligne'), versusNom: $('versus-nom'), versusAction: $('versus-action'), versusRejoindre: $('versus-rejoindre'),
   versusSaisie: $('versus-saisie'), versusEntrer: $('versus-entrer'), versusFermer: $('versus-fermer'), pauseTitre: $('pause-titre'),
-  rivalDefier: $('rival-defier'), rivauxFermer: $('rivaux-fermer'), nomRival: $('nom-rival'), danger: $('danger'), repere: $('repere-requin'), repereMetres: $('repere-metres'),
+  rivalDefier: $('rival-defier'), rivauxFermer: $('rivaux-fermer'), nomRival: $('nom-rival'), danger: $('danger'), sonar: $('sonar'), repere: $('repere-requin'), repereMetres: $('repere-metres'),
   bientot: $('bientot'), bientotTitre: $('bientot-titre'), bientotTexte: $('bientot-texte'), bientotFermer: $('bientot-fermer'),
+  ouvrirBoutique: $('ouvrir-boutique'),
   garage: $('garage'), ouvrirGarage: $('ouvrir-garage'), garageRetour: $('garage-retour'), etal: $('etal'), ficheNom: $('fiche-nom'), ficheTexte: $('fiche-texte'),
   garageAction: $('garage-action'), arriveeGain: $('arrivee-gain'), gainTotal: $('gain-total'), gainDetail: $('gain-detail'), versGarage: $('vers-garage'),
   pause: $('pause'), pauseBouton: $('pause-bouton'), reprendre: $('reprendre'), pauseLagon: $('pause-lagon'),
   barreTours: $('barre-tours'), barreFantome: $('barre-fantome'), ecart: $('ecart'),
   carnet: $('carnet'), carnetTexte: $('carnet-texte'), ouvrirCarnet: $('ouvrir-carnet'), ouvrirCarnet2: $('ouvrir-carnet-2'),
   carnetCopier: $('carnet-copier'), carnetNouveau: $('carnet-nouveau'), carnetFermer: $('carnet-fermer'),
+  // L'Odyssée : la mer et ses épreuves sur la carte de course, la carte des mers, l'annonce d'une mer ouverte, le voile du voyage.
+  merNom: $('mer-nom'), merRang: $('mer-rang'), ouvrirCarte: $('ouvrir-carte'), epreuves: $('epreuves'), epreuveTitre: $('epreuve-titre'), duels: $('duels'),
+  carte: $('carte'), carteRetour: $('carte-retour'), carteMers: $('carte-mers'), carteTotal: $('carte-total'), toutOuvrir: $('tout-ouvrir'), rivauxMer: $('rivaux-mer'),
+  annonce: $('annonce'), annonceTitre: $('annonce-titre'), annonceTexte: $('annonce-texte'), annonceAller: $('annonce-aller'), annonceFermer: $('annonce-fermer'),
+  merVoile: $('mer-voile'), merVoileRang: $('mer-voile-rang'), merVoileNom: $('mer-voile-nom'), merVoileTexte: $('mer-voile-texte'),
 };
 
 function formatTemps(s) {
@@ -117,15 +129,6 @@ function coquillage() {
   svg.append(use);
   return svg;
 }
-/** La pastille d'un article : la robe en trois couleurs (dos, flamme, ventre), le sillage en quelques points sur fond de nuit. */
-function pastilleDe(rayon, a) {
-  const rvb = (c) => 'rgb(' + c.map((v) => Math.round(v * 255)).join(',') + ')';
-  if (rayon === 'robe') return 'radial-gradient(ellipse 62% 20% at 46% 50%, ' + rvb(a.flamme) + ' 0 70%, transparent 74%), linear-gradient(180deg, ' + rvb(a.dos) + ' 0 56%, ' + rvb(a.ventre) + ' 56% 100%)';
-  const points = a.genre === 2 ? ['#e9ff6a', '#ffd95e', '#c8ff4a'] : a.genre === 3 ? ['#ff8fdc', '#7cecff', '#fff7d9'] : ['#cffaff', '#ffffff', '#a9f0ff'];
-  const pose = ['28% 62%', '60% 34%', '70% 70%'], taille = a.genre === 0 ? '13%' : '10%';
-  return points.map((c, i) => 'radial-gradient(circle at ' + pose[i] + ', ' + c + ' 0 ' + taille + ', transparent ' + (a.genre === 0 ? '15%' : '26%') + ')').join(', ') + ', #0b2f5e';
-}
-
 // ------------------------------------------------------------------ outils de lissage
 function amortir(actuel, cible, vit, temps, dt) {
   const omega = 2 / Math.max(0.0001, temps), x = omega * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
@@ -151,27 +154,36 @@ const PLANS = {
 
 class Partie {
   constructor() {
-    this.piste = new Piste();
+    // La nage a changé : les records d'avant ne se comparent plus (voir NAGE). On les efface, dans toutes les mers.
+    if (memoire(CLE_NAGE) !== NAGE) {
+      try { Object.keys(localStorage).filter((k) => k.startsWith('sillage.meilleur.') || k.startsWith('sillage.fantome.')).forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      memoire(CLE_NAGE, NAGE);
+    }
+    // L'Odyssée : les médailles de chaque épreuve dans chaque mer, et les mers qu'elles ouvrent. Les records de course et
+    // les rivaux battus sont rangés mer par mer ; elle les lit pour compter.
+    this.recordsMer = {}; this.rivauxMer = {}; this.parcoursMer = {};
+    this.odyssee = new Odyssee(() => memoire(CLE_ODYSSEE), (t) => { if (!this.fige) memoire(CLE_ODYSSEE, t); },
+      (id) => this.recordDe(id), (id) => Math.min(3, this.rivauxDe(id).battus.length));
+    // La mer où l'on se trouve : celle de la dernière visite (ou celle de l'adresse, pour les essais : ?mer=glaces).
+    const voulue = (/[?&]mer=([a-z]+)/.exec(location.search) || [])[1];
+    this.mer = merDe(voulue && merDe(voulue).id === voulue && merDe(voulue).pret ? voulue : this.odyssee.ici);
+    this.epreuve = 'course';     // l'épreuve choisie au Lagon : course, duel, perles ou traque
+    this.mode = 'course';        // ce qui va se jouer : course (contre-la-montre ou duel), perles, traque
+    this.genre = 'course';       // le mode de la partie en cours (la promenade des menus est une course sans enjeu)
+    this.cache = {};
     this.moteur = new Moteur();
     this.moteur.monde = MONDE;
-    this.rendu = new Rendu(el.jeu, this.piste);
+    this.duel = null; this.trace = null; this.parcours = null;
+    this.installerMer();
+    this.rendu = new Rendu(el.jeu, this.piste, this.mer.id);
     this.commandes = new Commandes(el.zone);
-    this.pilote = new Pilote(this.moteur, this.piste);
-    this.requin = new Predateur(this.piste);
-    this.requinAvant = null; this.danger = 0; this.secousse = 0;
-    this.requinsVus = Number(memoire(CLE_REQUIN)) || 0; // les trois premières fois, l'alerte dit quoi faire
+    this.requinAvant = null; this.traqueAvant = null; this.danger = 0; this.secousse = 0;
+    this.creaturesVues = {}; // combien de fois chaque créature a été croisée : les trois premières fois, l'alerte dit quoi faire
     this.sons = new Sons({ muet: MUET, sourd: SOURD, lire: () => memoire(CLE_SON), ecrire: (v) => memoire(CLE_SON, v), theme: './musique/menu.mp3' });
     document.addEventListener('pointerdown', () => this.sons.geste(), { passive: true }); // le thème du menu ne peut démarrer que sous le doigt
     this.demo = true;            // écran-titre et Lagon : Nao se promène tout seul sur le récif
     this.ecran = 'titre';        // titre, lagon, garage, jeu
     this.etat = 'decompte';      // decompte, course, arrivee
-    if (memoire(CLE_NAGE) !== NAGE) {
-      try { localStorage.removeItem(CLE_RECORD); localStorage.removeItem(CLE_FANTOME); } catch (_) { /* rien à effacer */ }
-      memoire(CLE_NAGE, NAGE);
-    }
-    this.record = parseFloat(memoire(CLE_RECORD)) || 0;
-    this.fantomeRecord = null;
-    try { this.fantomeRecord = JSON.parse(memoire(CLE_FANTOME) || 'null'); } catch (_) { this.fantomeRecord = null; }
     this.avant = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
     this.cam = { face: 0, ox: 0, oy: 0, tour: 24, recul: 3.9, haut: 1.25, vise: 0.6, champ: 56, yaw: 0, pitch: 0, roll: 0, dist: 3, fov: 62, vy: { v: 0 }, vp: { v: 0 }, px: { v: 0 }, py: { v: 0 }, pz: { v: 0 }, pret: false };
     this.visuel = { roulis: 0, phase: 0, amplitude: 0, inclinaison: 0 };
@@ -180,16 +192,13 @@ class Partie {
     this.acc = 0; this.dernier = 0; this.horloge = 0;
     this.mesure = { somme: 0, n: 0, attente: 3 };
     this.bulles = 0;
-    this.cache = {};
     this.ecole = null;           // apprentissage en jouant : { etape, fait, but, temps }
     this.appris = memoire(CLE_APPRIS) === '1';
     this.carnet = lireCarnet();
     // Le Garage : la bourse de coquillages, ce que Nao possède et ce qu'il porte.
     this.defis = new Defis(() => memoire(CLE_DEFI), (t) => { if (!this.fige) memoire(CLE_DEFI, t); });
     // Les duels : le tableau de chasse, le rival défié (rien : contre-la-montre) et les courses enregistrées des rivaux.
-    this.rivaux = new Rivaux(() => memoire(CLE_RIVAUX), (t) => { if (!this.fige) memoire(CLE_RIVAUX, t); });
-    this.duel = null; this.rival = null; this.suivi = null; this.duelSuivant = null; this.rivalArrive = false;
-    this.rivalVu = this.rivaux.prochain().id;
+    this.rival = null; this.suivi = null; this.duelSuivant = null; this.rivalArrive = false;
     // Le 1 contre 1 : un autre joueur, en direct. enVersus : la course en cours (ou sa carte d'arrivée) est un duel entre joueurs.
     this.versus = new Versus({
       version: NAGE, moi: { nom: memoire(CLE_NOM) || '', robe: '' }, // la robe est lue au moment de créer ou de rejoindre un duel
@@ -198,18 +207,127 @@ class Partie {
     });
     this.enVersus = false; this.versusGo = 0; this.versusTop = 0; this.versusFete = false;
     this.invitation = lireCode(location.search); // arrivé par un lien d'invitation : on ira droit au duel
-    this.parcours = null;
-    fetch('./modeles/rivaux.json').then((r) => (r.ok ? r.json() : null)).then((d) => { this.parcours = d; this.afficherRivaux(); }).catch(() => { /* sans ses rivaux, le jeu reste un contre-la-montre */ });
-    this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medailles(this.record));
+    this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medaillesDe('recif', 'course', this.recordDe('recif')));
+    this.majPalmares();
     this.rayon = 'robe';
     this.choix = { robe: this.garage.porte.robe, sillage: this.garage.porte.sillage }; // ce qui est regardé dans la vitrine
     this.porterTenue();
+    // La Boutique : les offres et le cadeau du jour. Elle essaie ses articles sur Nao, comme le Garage.
+    this.boutique = new Boutique(() => memoire(CLE_BOUTIQUE), (t) => { if (!this.fige) memoire(CLE_BOUTIQUE, t); });
+    this.rayonEssai = null;
+    this.ecranBoutique = new EcranBoutique({
+      garage: this.garage, boutique: this.boutique, vibrer, sons: { reussi: () => this.sons.reussi() },
+      essayer: (rayon, a) => this.essayerTenue(rayon, a),
+      surChange: () => this.afficherBourse(true),
+      surFerme: () => this.fermerBoutique(),
+      versGarage: (rayon, id) => this.ouvrirGarage(rayon, id),
+    });
     this.chaineMax = 0; this.anneauxPasses = 0; this.dernierCoeur = 0; this.battementPrec = -10;
     this.enPause = false; this.reprise = 0;   // pause : la course est figée ; reprise : le « 3, 2, 1 » avant de repartir
-    this.trace = null;                        // l'avancée du fantôme image par image, pour l'écart en direct
     this.fin = null; this.fete = null;        // séquence de fin : le résultat arrive ligne par ligne, Nao fête
     this.brancher();
     this.recommencer();
+  }
+
+  // ------------------------------------------------------------------ les mers de l'Odyssée
+  /** Le record de course d'une mer (0 : aucun). */
+  recordDe(id) {
+    if (!(id in this.recordsMer)) this.recordsMer[id] = parseFloat(memoire(cleRecord(id))) || 0;
+    return this.recordsMer[id];
+  }
+  /** Le tableau de duels d'une mer. */
+  rivauxDe(id) {
+    return this.rivauxMer[id] || (this.rivauxMer[id] = new Rivaux(() => memoire(cleRivaux(id)), (t) => { if (!this.fige) memoire(cleRivaux(id), t); }));
+  }
+  /** Le nombre de médailles que vaut un temps de course, dans la mer où l'on est. */
+  medailles(t) { return medaillesDe(this.mer.id, 'course', t); }
+  /** Les médailles de course du récif : c'est sur elles que se règlent le défi du jour et la robe « Soleil d'or ». */
+  medaillesRecif() { return medaillesDe('recif', 'course', this.recordDe('recif')); }
+  /** Dit au Garage où en est le voyage : certaines robes se méritent (médailles du récif, d'une mer, ou de toute l'Odyssée). */
+  majPalmares() {
+    if (!this.garage) return;
+    this.garage.medailles = this.medaillesRecif();
+    const p = { total: this.odyssee.total() };
+    for (const m of MERS) if (m.pret) p[m.id] = this.odyssee.medaillesMer(m.id);
+    this.garage.palmares = p;
+  }
+  /** Les mers ouvertes en ce moment. */
+  mersOuvertes() { return MERS.filter((m) => this.odyssee.ouverte(m.id)); }
+
+  /** Tout ce qui dépend de la mer, côté jeu : le circuit, son pilote, son prédateur, le record, le fantôme et les rivaux. */
+  installerMer() {
+    const id = this.mer.id;
+    this.tours = choisirCircuit(circuitDe(id)).tours;
+    this.piste = new Piste();
+    this.pilote = new Pilote(this.moteur, this.piste);
+    this.requin = new Predateur(this.piste, this.requin ? this.requin.hasard : Math.random);
+    this.traqueur = new Traqueur(this.piste);
+    this.podium = podiumDe(id);
+    this.record = this.recordDe(id);
+    this.fantomeRecord = null;
+    try { this.fantomeRecord = JSON.parse(memoire(cleFantome(id)) || 'null'); } catch (_) { this.fantomeRecord = null; }
+    this.rivaux = this.rivauxDe(id);
+    this.rivalVu = this.rivaux.prochain().id;
+    this.duel = null; this.trace = null;
+    // Les courses enregistrées des rivaux de cette mer (voir essais/fabriquer_rivaux.mjs).
+    this.parcours = this.parcoursMer[id] || null;
+    if (!this.parcours) {
+      fetch('./modeles/' + (id === 'recif' ? 'rivaux.json' : 'rivaux-' + id + '.json')).then((r) => (r.ok ? r.json() : null)).then((d) => {
+        this.parcoursMer[id] = d;
+        if (this.mer.id === id) { this.parcours = d; this.afficherPalmares(); }
+      }).catch(() => { /* sans ses rivaux, la mer garde ses trois autres épreuves */ });
+    }
+    this.majBarre();
+  }
+
+  /** Change de mer, tout de suite : circuit, décor, lumière, faune, records. Rend vrai si l'on a bougé. */
+  allerA(id) {
+    const m = merDe(id);
+    if (m.id !== id || id === this.mer.id || !this.odyssee.aller(id)) return false; // inconnue, déjà là, ou encore fermée
+    this.mer = m;
+    this.installerMer();
+    this.rendu.changerMer(id, this.piste);
+    this.demo = true;
+    this.recommencer();
+    this.afficherPalmares();
+    return true;
+  }
+
+  /** Le voyage vers une autre mer : un écran à son nom, le temps de bâtir son décor ; « puis » est appelé une fois arrivé. */
+  voyager(id, puis) {
+    const m = merDe(id);
+    if (id === this.mer.id) { if (puis) puis(); return; }
+    if (m.id !== id || !this.odyssee.ouverte(id)) return; // inconnue ou encore fermée : on ne bouge pas
+    if (!el.merVoile) { this.allerA(id); if (puis) puis(); return; }
+    el.merVoileRang.textContent = 'Mer ' + m.numero + ' sur ' + MERS.length;
+    el.merVoileNom.textContent = m.nom;
+    el.merVoileTexte.textContent = m.accroche;
+    m.vignette.forEach((c, k) => el.merVoile.style.setProperty('--c' + (k + 1), c));
+    el.merVoile.classList.remove('part');
+    el.merVoile.hidden = false;
+    clearTimeout(this.voyage);
+    // Deux temps : le voile s'affiche, puis la mer se bâtit dessous (une demi-seconde sur téléphone), puis il se lève.
+    this.voyage = setTimeout(() => {
+      this.allerA(id);
+      this.voyage = setTimeout(() => {
+        el.merVoile.classList.add('part');
+        this.voyage = setTimeout(() => { el.merVoile.hidden = true; }, 460);
+        if (puis) puis();
+      }, 900);
+    }, 90);
+  }
+
+  /** La barre du haut de l'écran : un segment par tour en course, trois segments (bronze, argent, or) dans les autres épreuves. */
+  majBarre() {
+    if (!el.barreTours) return;
+    const n = this.mode === 'course' ? this.tours : 3;
+    const segments = [...el.barreTours.querySelectorAll('i')];
+    if (segments.length !== n) {
+      segments.forEach((x) => x.remove());
+      for (let i = 0; i < n; i++) { const x = document.createElement('i'); x.append(document.createElement('b')); el.barreTours.insertBefore(x, el.barreFantome); }
+    }
+    el.barreTours.dataset.genre = this.mode === 'course' ? 'tours' : 'medailles';
+    this.cache.barre = -1;
   }
 
   brancher() {
@@ -265,7 +383,32 @@ class Partie {
     };
 
     el.titre.addEventListener('click', () => this.plonger());
-    el.jouer.addEventListener('click', () => this.lancer());
+    el.jouer.addEventListener('click', () => this.jouer());
+    // L'Odyssée : choisir l'épreuve, ouvrir la carte des mers, partir pour une autre mer.
+    if (el.epreuves) el.epreuves.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('.epreuve');
+      if (b) { this.epreuve = epreuveDe(b.dataset.epreuve).id; this.afficherPalmares(); }
+    });
+    if (el.carte) {
+      el.ouvrirCarte.addEventListener('click', () => this.ouvrirCarte());
+      el.carteRetour.addEventListener('click', () => this.fermerCarte());
+      el.carteMers.addEventListener('click', (e) => {
+        const b = e.target.closest && e.target.closest('button[data-mer]');
+        if (!b || b.disabled) return;
+        this.fermerCarte();
+        this.voyager(b.dataset.mer);
+      });
+    }
+    if (el.annonce) {
+      el.annonceFermer.addEventListener('click', () => { el.annonce.hidden = true; });
+      el.annonceAller.addEventListener('click', () => { el.annonce.hidden = true; this.voyager(el.annonce.dataset.mer); });
+    }
+    // Le passe des testeurs : toutes les mers prêtes s'ouvrent, sans toucher aux médailles.
+    if (el.toutOuvrir) el.toutOuvrir.addEventListener('click', () => {
+      this.odyssee.toutOuvrir(!this.odyssee.tout);
+      if (!this.odyssee.ouverte(this.mer.id)) this.voyager('recif');
+      this.afficherPalmares();
+    });
     if (el.rivaux) {
       el.ouvrirRivaux.addEventListener('click', () => { this.rivalVu = this.rivaux.prochain().id; this.afficherRivaux(); el.rivaux.hidden = false; el.rivalDefier.focus({ preventScroll: true }); });
       el.rivauxFermer.addEventListener('click', () => { el.rivaux.hidden = true; });
@@ -295,7 +438,7 @@ class Partie {
     if (el.garage) {
       el.ouvrirGarage.addEventListener('click', () => this.ouvrirGarage());
       el.garageRetour.addEventListener('click', () => this.fermerGarage());
-      el.versGarage.addEventListener('click', () => { const o = this.garage.aPortee(); this.montrerLagon(); this.ouvrirGarage(o && o.rayon, o && o.article.id); });
+      el.versGarage.addEventListener('click', () => { const o = this.aPortee(); this.montrerLagon(); this.ouvrirGarage(o && o.rayon, o && o.article.id); });
       document.querySelectorAll('#rayons [data-rayon]').forEach((b) => b.addEventListener('click', () => { this.rayon = b.dataset.rayon; this.afficherGarage(); }));
       el.etal.addEventListener('click', (e) => {
         const t = e.target.closest('.tuile');
@@ -303,6 +446,7 @@ class Partie {
       });
       el.garageAction.addEventListener('click', () => this.agirGarage());
     }
+    if (el.ouvrirBoutique) el.ouvrirBoutique.addEventListener('click', () => this.ouvrirBoutique());
     el.ouvrirReglages.addEventListener('click', () => { el.reglages.hidden = false; });
     el.reglagesFermer.addEventListener('click', () => { el.reglages.hidden = true; });
     el.son2.addEventListener('click', () => this.basculerSon());
@@ -316,7 +460,7 @@ class Partie {
     if (el.defi) {
       el.ouvrirDefi.addEventListener('click', () => { this.afficherDefi(); el.defi.hidden = false; el.defiJouer.focus({ preventScroll: true }); });
       el.defiFermer.addEventListener('click', () => { el.defi.hidden = true; });
-      el.defiJouer.addEventListener('click', () => this.lancer());
+      el.defiJouer.addEventListener('click', () => this.jouerDefi());
     }
     // Chaque bouton répond : une petite bulle et une vibration courte.
     document.addEventListener('click', (e) => {
@@ -357,32 +501,33 @@ class Partie {
       try { navigator.clipboard.writeText(el.carnetTexte.textContent).then(() => { el.carnetCopier.textContent = 'Copié'; }).catch(() => {}); } catch (_) { /* copie refusée */ }
     });
     el.carnetNouveau.addEventListener('click', () => {
-      // Remet l'appareil à neuf pour le testeur suivant : apprentissage, record, fantôme et carnet.
+      // Remet l'appareil à neuf pour le testeur suivant : apprentissage, records, médailles, mers ouvertes, bourse et carnet.
       this.fige = true; // plus rien ne doit être réécrit pendant le rechargement
-      try { [CLE_RECORD, CLE_FANTOME, CLE_APPRIS, CLE_CARNET, CLE_GARAGE, CLE_DEFI, CLE_RIVAUX, CLE_REQUIN].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
+      try { Object.keys(localStorage).filter((k) => k.startsWith('sillage.') && ![CLE_SON, CLE_HALO, CLE_NOM, CLE_NAGE].includes(k)).forEach((k) => localStorage.removeItem(k)); } catch (_) { /* rien à effacer */ }
       location.reload();
     });
     window.addEventListener('keydown', (e) => {
       if (e.repeat || (e.target && e.target.tagName === 'INPUT')) return; // dans un champ, on écrit
       if (e.code === 'KeyR' && !this.demo && !this.ecole && !this.enVersus) this.recommencer();
       if (e.code === 'KeyM') this.basculerSon();
-      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden || !el.rivaux.hidden || !!(el.versus && !el.versus.hidden);
+      const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden || !el.rivaux.hidden || !!(el.versus && !el.versus.hidden) || !!(el.carte && !el.carte.hidden) || !!(el.annonce && !el.annonce.hidden);
       if (e.code === 'KeyP' && !panneau) { if (this.enPause) this.reprendre(); else this.pauser(); return; }
       if (this.fin && !this.fin.fini && e.code !== 'Enter') this.passerFin();
       if (e.code === 'Escape') {
         if (el.versus && !el.versus.hidden) this.fermerVersus();
-        else if (panneau) el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = el.rivaux.hidden = true;
+        else if (panneau) { el.reglages.hidden = el.bientot.hidden = el.carnet.hidden = el.defi.hidden = el.rivaux.hidden = true; if (el.carte) el.carte.hidden = true; if (el.annonce) el.annonce.hidden = true; }
         else if (this.ecran === 'garage') this.fermerGarage();
+        else if (this.ecran === 'boutique') this.ecranBoutique.fermer();
         else if (this.enPause) this.reprendre();
         else if (this.etat === 'arrivee' && !this.demo) this.montrerLagon();
         else this.pauser();
       }
       else if (panneau || (e.target.closest && e.target.closest('button'))) return; // le bouton qui a le focus s'occupe de la touche
       else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'titre') { e.preventDefault(); this.plonger(); }
-      else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'lagon') this.lancer();
+      else if ((e.code === 'Enter' || e.code === 'Space') && this.ecran === 'lagon') this.jouer();
       else if (e.code === 'Enter' && this.etat === 'arrivee') this.rejouer();
     });
-    window.addEventListener('resize', () => this.rendu.redimensionner());
+    window.addEventListener('resize', () => { this.rendu.redimensionner(); this.cadreSonar = true; });
     // Le téléphone passe à autre chose (appel, notification, autre appli) : la course se met en pause toute seule.
     document.addEventListener('visibilitychange', () => { this.dernier = 0; this.sons.veille(document.hidden); if (document.hidden) { this.rangerCarnet(); this.pauser(); } });
     this.afficherSon();
@@ -407,6 +552,7 @@ class Partie {
       'Plus longue chaîne : ' + c.chaine + ' · Chocs : ' + c.chocs + ' · Sauts : ' + c.sauts,
       'Temps de jeu : ' + Math.floor(c.jeu / 60) + ' min ' + Math.round(c.jeu % 60) + ' s',
       'Coquillages en bourse : ' + this.garage.coquillages + ' · Achats au Garage : ' + c.achats + ' · Tenue : ' + this.garage.robe.nom + ', ' + this.garage.sillage.nom,
+      'Odyssée : ' + this.odyssee.total() + '/' + this.odyssee.maximum() + ' médailles · mers ouvertes : ' + this.mersOuvertes().map((x) => x.court).join(', ') + ' · ici : ' + this.mer.nom,
     ].join('\n');
     el.carnetCopier.textContent = 'Copier';
     el.carnet.hidden = false;
@@ -426,17 +572,124 @@ class Partie {
     el.halo.textContent = oui ? 'Halo lumineux : oui' : 'Halo lumineux : non';
   }
 
-  /** La carte de course du Lagon : record, médailles gagnées, prochain objectif. */
+  /** La carte de course du Lagon : la mer, ses quatre épreuves et, pour l'épreuve choisie, le record, les médailles et l'objectif. */
   afficherPalmares() {
-    const n = medailles(this.record);
-    el.palmares.textContent = this.record > 0 ? 'Record ' + formatTemps(this.record) : 'Aucun record pour l\'instant';
-    [...el.lagonMedailles.children].forEach((d, k) => { d.className = k < n ? MEDAILLES[k].nom : ''; });
-    const visee = MEDAILLES[n];
-    el.lagonObjectif.textContent = visee ? 'Objectif : ' + visee.titre + ' en ' + formatTemps(visee.temps) : 'Les trois médailles sont à toi';
+    const o = this.odyssee, id = this.mer.id, ep = this.epreuve, n = o.medailles(id, ep), s = seuils(id, ep), score = o.score(id, ep);
+    if (el.merNom) {
+      el.merNom.textContent = this.mer.nom;
+      el.merRang.textContent = 'Mer ' + this.mer.numero + ' · ' + o.medaillesMer(id) + '/12 médailles';
+    }
+    if (el.epreuves) for (const b of el.epreuves.children) {
+      const k = o.medailles(id, b.dataset.epreuve);
+      b.setAttribute('aria-selected', b.dataset.epreuve === ep ? 'true' : 'false');
+      b.querySelectorAll('i').forEach((d, j) => { d.className = j < k ? CLASSES[j] : ''; });
+    }
+    const tours = this.tours + ' tours', prochain = this.rivaux.prochain(), tous = this.rivaux.tousBattus();
+    let titre, palmares, objectif, bouton = 'Jouer';
+    if (ep === 'duel') {
+      const t = this.parcours && this.parcours[prochain.id] ? formatTemps(this.parcours[prochain.id].temps) : '';
+      titre = 'Duels · ' + tours;
+      palmares = this.rivaux.battus.length + ' sur ' + RIVAUX.length + ' rivaux battus';
+      objectif = tous ? 'Tous les rivaux sont battus' : 'À battre : ' + prochain.nom + (t ? ' · ' + t : '');
+      bouton = !this.parcours ? 'Chargement…' : (tous ? 'Rebattre ' : 'Défier ') + prochain.nom;
+    } else if (ep === 'perles') {
+      titre = 'Chasse aux perles · 1 minute';
+      palmares = score > 0 ? 'Record ' + score + ' perles' : 'Suis le collier de perles';
+      objectif = n < 3 ? 'Objectif : ' + NOMS[n] + ' à ' + s[n] + ' perles' : 'Les trois médailles sont à toi';
+    } else if (ep === 'traque') {
+      titre = 'La Traque · ' + this.mer.creature.nom;
+      palmares = score > 0 ? 'Record ' + formatTemps(score) : 'Tiens le plus longtemps possible';
+      objectif = n < 3 ? 'Objectif : ' + NOMS[n] + ' en tenant ' + s[n] + ' s' : 'Les trois médailles sont à toi';
+    } else {
+      titre = 'Contre-la-montre · ' + tours;
+      palmares = this.record > 0 ? 'Record ' + formatTemps(this.record) : 'Aucun record pour l\'instant';
+      objectif = n < 3 ? 'Objectif : ' + NOMS[n] + ' en ' + formatTemps(s[n]) : 'Les trois médailles sont à toi';
+    }
+    if (el.epreuveTitre) el.epreuveTitre.textContent = titre;
+    el.palmares.textContent = palmares;
+    [...el.lagonMedailles.children].forEach((d, k) => { d.className = k < n ? CLASSES[k] : ''; });
+    el.lagonObjectif.textContent = objectif;
+    if (el.epreuves) { el.jouer.textContent = bouton; el.jouer.disabled = ep === 'duel' && !this.parcours; }
+    if (el.duels && el.epreuves) el.duels.hidden = ep !== 'duel';
+    if (el.toutOuvrir) { el.toutOuvrir.setAttribute('aria-pressed', o.tout ? 'true' : 'false'); el.toutOuvrir.textContent = 'Toutes les mers ouvertes : ' + (o.tout ? 'oui' : 'non'); }
     el.ouvrirCarnet.hidden = !(this.carnet.jeu > 0);
+    this.majPalmares();
     this.afficherBourse();
     this.afficherDefi();
     this.afficherRivaux();
+  }
+
+  /** Le bouton doré du Lagon : lance l'épreuve choisie, dans la mer où l'on est. */
+  jouer() {
+    if (this.epreuve === 'duel') this.lancer(this.rivaux.prochain().id);
+    else this.lancer(null, this.epreuve);
+  }
+
+  /** Le défi du jour se joue au récif, en contre-la-montre : on y retourne s'il le faut. */
+  jouerDefi() {
+    el.defi.hidden = true;
+    this.epreuve = 'course';
+    this.voyager('recif', () => this.lancer());
+  }
+
+  // ------------------------------------------------------------------ carte des mers
+  /** La carte de l'Odyssée : une carte par mer, avec ses médailles, ce qu'il manque pour l'ouvrir, ou « en chantier ». */
+  afficherCarte() {
+    if (!el.carte) return;
+    const o = this.odyssee, creer = (balise, classe, texte) => { const x = document.createElement(balise); if (classe) x.className = classe; if (texte !== undefined) x.textContent = texte; return x; };
+    el.carteTotal.textContent = o.total() + '/' + o.maximum();
+    el.carteMers.replaceChildren(...MERS.map((m) => {
+      const ouverte = o.ouverte(m.id), ici = m.id === this.mer.id, manque = o.manque(m.id);
+      const c = creer('article', 'mer-carte verre' + (ici ? ' ici' : '') + (!m.pret ? ' chantier' : !ouverte ? ' fermee' : ''));
+      c.setAttribute('role', 'listitem');
+      m.vignette.forEach((v, k) => c.style.setProperty('--c' + (k + 1), v));
+      const vue = creer('div', 'mer-vue');
+      vue.append(creer('span', 'mer-numero', 'Mer ' + m.numero));
+      if (!ouverte) { const cadenas = creer('div', 'mer-cadenas'); cadenas.append(creer('span', '', m.pret ? 'Encore ' + manque + (manque > 1 ? ' médailles' : ' médaille') : 'En chantier')); vue.append(cadenas); }
+      c.append(vue, creer('h3', '', m.nom), creer('p', '', m.accroche));
+      if (m.pret) {
+        const ligne = creer('div', 'mer-epreuves');
+        ligne.append(...EPREUVES.map((e) => {
+          const x = creer('span', '', e.nom), points = creer('span', 'points'), k = o.medailles(m.id, e.id);
+          for (let j = 0; j < 3; j++) points.append(creer('i', j < k ? CLASSES[j] : ''));
+          x.append(points);
+          return x;
+        }));
+        c.append(ligne);
+      }
+      c.append(creer('p', 'mer-etat', !m.pret ? 'Prévue à ' + m.ouvre + ' médailles' : ouverte ? o.medaillesMer(m.id) + '/12 médailles' : 'S\'ouvre à ' + m.ouvre + ' médailles : tu en as ' + o.total()));
+      const b = creer('button', 'petit' + (ouverte && !ici ? ' aller' : ''), ici ? 'Tu y es' : ouverte ? 'Y aller' : m.pret ? 'Fermée' : 'Bientôt');
+      b.type = 'button'; b.dataset.mer = m.id; b.disabled = !ouverte || ici;
+      c.append(b);
+      return c;
+    }));
+  }
+
+  ouvrirCarte() {
+    if (!el.carte) return;
+    this.afficherCarte();
+    el.carte.hidden = false;
+    const la = el.carteMers.querySelector('.ici');
+    if (la && la.scrollIntoView) la.scrollIntoView({ inline: 'center', block: 'nearest' });
+    el.carteRetour.focus({ preventScroll: true });
+  }
+
+  fermerCarte() {
+    if (el.carte) el.carte.hidden = true;
+    if (this.ecran === 'lagon') el.jouer.focus({ preventScroll: true });
+  }
+
+  /** Une mer vient de s'ouvrir : on le dit une fois, au retour au Lagon, avec de quoi y partir tout de suite. */
+  annoncerMers() {
+    if (!el.annonce || this.odyssee.tout) return; // avec le passe des testeurs, rien ne s'annonce (et rien n'est marqué comme vu)
+    const neuves = this.odyssee.nouvelles();
+    if (!neuves.length) return;
+    const m = neuves[neuves.length - 1];
+    el.annonce.dataset.mer = m.id;
+    el.annonceTitre.textContent = m.nom;
+    el.annonceTexte.textContent = m.accroche;
+    el.annonce.hidden = false;
+    el.annonceAller.focus({ preventScroll: true });
   }
 
   // ------------------------------------------------------------------ duels
@@ -446,7 +699,8 @@ class Partie {
     const prochain = this.rivaux.prochain(), tous = this.rivaux.tousBattus();
     el.ouvrirRivaux.hidden = !this.appris; // les duels viennent après l'école
     el.ouvrirRivaux.style.setProperty('--robe', couleur(prochain.robe.dos));
-    el.rivauxResume.textContent = tous ? 'Duels ✓' : 'Duel : ' + prochain.nom + ' ›';
+    el.rivauxResume.textContent = tous ? 'Rivaux ✓' : 'Rivaux ›';
+    if (el.rivauxMer) el.rivauxMer.textContent = 'Duels · ' + this.mer.nom;
     if (!this.rivaux.ouvert(this.rivalVu)) this.rivalVu = prochain.id;
     const vu = rival(this.rivalVu);
     el.rivauxListe.replaceChildren(...RIVAUX.map((r, k) => {
@@ -456,7 +710,7 @@ class Partie {
       b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', r === vu ? 'true' : 'false');
       const p = document.createElement('i'); p.className = 'pastille'; p.style.setProperty('--robe', couleur(r.robe.dos));
       const nom = document.createElement('b'); nom.textContent = r.nom;
-      const t = document.createElement('span'); t.textContent = formatTemps(r.vise);
+      const t = document.createElement('span'); t.textContent = this.parcours && this.parcours[r.id] ? formatTemps(this.parcours[r.id].temps) : '…';
       const e = document.createElement('em');
       if (battu) e.textContent = 'Battu ✓';
       else if (!ouvert) e.textContent = 'Bats ' + RIVAUX[k - 1].nom;
@@ -485,7 +739,7 @@ class Partie {
   /** Le panneau Défis du Lagon, et la pastille rouge de son onglet tant que le défi du jour reste à faire. */
   afficherDefi() {
     if (!el.defi) return;
-    const d = this.defis.duJour(medailles(this.record));
+    const d = this.defis.duJour(this.medaillesRecif());
     el.ouvrirDefi.classList.toggle('neuf', !d.fait);
     el.defi.dataset.fait = d.fait ? '1' : '0';
     el.defiNom.textContent = d.nom;
@@ -496,7 +750,7 @@ class Partie {
       : 'Chaque jour de suite ajoute +10, jusqu\'à +50';
     const demain = 'Nouveau défi dans ' + formatReste(d.reste);
     el.defiEtat.textContent = d.fait ? 'Réussi, les coquillages sont dans ta bourse. ' + demain + '.' : (d.essai ? 'Ton meilleur essai : ' + d.essai + '. ' : '') + demain + '.';
-    el.defiJouer.textContent = d.fait ? 'Rejouer le récif' : 'Relever le défi';
+    el.defiJouer.textContent = d.fait ? 'Rejouer le récif' : this.mer.id === 'recif' ? 'Relever le défi' : 'Relever le défi au Récif';
   }
 
   // ------------------------------------------------------------------ garage
@@ -506,7 +760,39 @@ class Partie {
       b.textContent = this.garage.coquillages;
       if (saute) { b.parentElement.classList.remove('saute'); void b.parentElement.offsetWidth; b.parentElement.classList.add('saute'); }
     });
-    if (el.ouvrirGarage) el.ouvrirGarage.classList.toggle('neuf', !!this.garage.aPortee());
+    if (el.ouvrirGarage) el.ouvrirGarage.classList.toggle('neuf', !!this.aPortee());
+    if (el.ouvrirBoutique) el.ouvrirBoutique.classList.toggle('neuf', this.ecranBoutique.aNouveau); // le cadeau du jour attend
+  }
+
+  // ------------------------------------------------------------------ boutique
+  /** La Boutique s'ouvre à la place du Lagon : Nao reste visible à côté du panneau, et essaie l'offre qu'on touche. */
+  ouvrirBoutique() {
+    if (this.ecran !== 'lagon') return;
+    this.fondu();
+    this.ecran = 'boutique';
+    this.rayonEssai = null;
+    el.lagon.hidden = true;
+    this.ecranBoutique.ouvrir();
+  }
+
+  /** Appelée par le panneau à chaque fermeture, d'où qu'elle vienne. Si le jeu est déjà ailleurs (course), elle ne touche à rien. */
+  fermerBoutique() {
+    if (this.ecran !== 'boutique') return;
+    this.fondu();
+    this.ecran = 'lagon';
+    el.lagon.hidden = false;
+    this.porterTenue();
+    this.afficherPalmares();
+    if (el.ouvrirBoutique) el.ouvrirBoutique.focus({ preventScroll: true });
+  }
+
+  /** Nao essaie une robe ou un sillage de la Boutique ; sans article, il reprend sa tenue. */
+  essayerTenue(rayon, a) {
+    this.rayonEssai = a ? rayon : null;
+    this.porterTenue();
+    if (!a) return;
+    if (rayon === 'sillage') this.sillageVu = a;
+    else if (this.rendu.habiller) this.rendu.habiller(a);
   }
 
   ouvrirGarage(rayon, id) {
@@ -520,6 +806,14 @@ class Partie {
     if (id) this.choix[this.rayon] = id;
     this.afficherGarage();
   }
+
+  /** L'offre du jour qui porte sur cet article, s'il y en a une et qu'il n'est pas encore acheté. */
+  offreSur(rayon, a) { return this.boutique ? this.boutique.offres(this.garage).find((o) => o.rayon === rayon && o.article.id === a.id && !o.achetee) : null; }
+
+  /** Le prix d'un article aujourd'hui : le même à la Boutique et au Garage. */
+  prixDuJour(rayon, a) { const o = this.offreSur(rayon, a); return o ? o.prix : a.prix; }
+
+  aPortee() { return this.garage.aPortee((rayon, a) => this.prixDuJour(rayon, a)); }
 
   /** Quitter le Garage rend à Nao ce qu'il porte vraiment : l'essayage ne coûte rien et ne reste pas. */
   fermerGarage() {
@@ -541,20 +835,39 @@ class Partie {
     const g = this.garage, rayon = this.rayon, articles = rayon === 'robe' ? ROBES : SILLAGES;
     const vu = trouver(rayon, this.choix[rayon]);
     document.querySelectorAll('#rayons [data-rayon]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.rayon === rayon ? 'true' : 'false'));
+    // La vitrine défile : on la refait sans perdre l'endroit où le joueur en était (sauf s'il change de rayon).
+    const defile = this.rayonEtale === rayon ? el.etal.scrollTop : 0;
+    this.rayonEtale = rayon;
     el.etal.replaceChildren(...articles.map((a) => {
       const t = document.createElement('button');
       t.type = 'button'; t.className = 'tuile' + (g.porte[rayon] === a.id ? ' portee' : ''); t.dataset.id = a.id;
+      if (a.rarete) t.dataset.rarete = a.rarete; // le liseré de la pastille dit la rareté (voir le CSS du Garage)
       t.setAttribute('aria-pressed', a.id === vu.id ? 'true' : 'false');
-      const pastille = document.createElement('i'); pastille.className = 'pastille'; pastille.style.background = pastilleDe(rayon, a);
+      const pastille = document.createElement('i'); pastille.className = 'pastille'; pastille.style.background = pastilleArticle(rayon, a);
       const nom = document.createElement('span'); nom.textContent = a.nom;
       const prix = document.createElement('span'); prix.className = 'prix';
       if (g.possede(rayon, a)) { prix.classList.add('acquis'); prix.textContent = g.porte[rayon] === a.id ? 'Portée' : 'À toi'; if (rayon === 'sillage' && g.porte[rayon] === a.id) prix.textContent = 'Porté'; }
       else if (a.medaille) prix.textContent = 'Médaille d\'or';
-      else { prix.append(coquillage(), String(a.prix)); }
+      else if (a.palmares) { prix.classList.add('merite'); prix.textContent = 'À mériter'; } // au palmarès : ça ne s'achète pas
+      else {
+        const o = this.offreSur(rayon, a);
+        prix.append(coquillage(), String(o ? o.prix : a.prix));
+        if (o) { const r = document.createElement('em'); r.className = 'remise'; r.textContent = '−' + o.remise + ' %'; t.append(r); } // en offre aujourd'hui à la Boutique
+      }
       t.append(pastille, nom, prix);
       return t;
     }));
+    // L'article regardé reste sous les yeux, même au bout d'une longue vitrine.
+    el.etal.scrollTop = defile;
+    const choisie = el.etal.querySelector('.tuile[aria-pressed="true"]');
+    if (choisie) {
+      const cadre = el.etal.getBoundingClientRect(), c = choisie.getBoundingClientRect();
+      const haut = cadre.top + 8, bas = cadre.bottom - 16; // les marges de l'étal : la coche en haut, le bas qui s'estompe
+      if (c.top < haut) el.etal.scrollTop -= haut - c.top;
+      else if (c.bottom > bas) el.etal.scrollTop += c.bottom - bas;
+    }
     el.ficheNom.textContent = vu.nom;
+    if (vu.rarete) el.ficheNom.dataset.rarete = vu.rarete; else delete el.ficheNom.dataset.rarete; // l'étiquette de rareté, à côté du nom
     el.ficheTexte.textContent = vu.texte;
     // Essayage : Nao enfile ce qu'on regarde, même sans l'avoir acheté.
     if (this.rendu.habiller) this.rendu.habiller(trouver('robe', this.choix.robe));
@@ -564,16 +877,23 @@ class Partie {
     if (g.porte[rayon] === vu.id) { b.textContent = rayon === 'robe' ? 'Portée' : 'Porté'; b.disabled = true; }
     else if (g.possede(rayon, vu)) b.textContent = 'Équiper';
     else if (vu.medaille) { b.textContent = 'Décroche l\'or'; b.disabled = true; }
-    else if (g.peutAcheter(rayon, vu)) b.replaceChildren('Acheter ', coquillage(), String(vu.prix));
-    else { b.replaceChildren('Il manque ', coquillage(), String(vu.prix - g.coquillages)); b.disabled = true; }
+    else if (vu.palmares) { const reste = g.manque(vu); b.textContent = 'Encore ' + reste + (reste > 1 ? ' médailles' : ' médaille'); b.disabled = true; }
+    else if (g.peutAcheter(rayon, vu, this.prixDuJour(rayon, vu))) b.replaceChildren('Acheter ', coquillage(), String(this.prixDuJour(rayon, vu)));
+    else { b.replaceChildren('Il manque ', coquillage(), String(this.prixDuJour(rayon, vu) - g.coquillages)); b.disabled = true; }
     this.afficherBourse();
   }
 
   agirGarage() {
     const g = this.garage, rayon = this.rayon, vu = trouver(rayon, this.choix[rayon]);
     if (g.possede(rayon, vu)) g.equiper(rayon, vu);
-    else if (g.acheter(rayon, vu)) {
+    else if (g.acheter(rayon, vu, this.prixDuJour(rayon, vu))) {
       this.sons.reussi(); vibrer(30);
+      // Un bouquet jaillit autour de Nao et l'accompagne un instant : les particules du sillage acheté, des étoiles pour une robe.
+      const m = this.moteur, f = m.avant({}), elan = m.speed * 0.85, sorte = rayon === 'sillage' && vu.genre >= 2 ? vu.genre : 3;
+      for (let i = 0; i < 22; i++) {
+        const a = Math.random() * 6.283, h = Math.random() * 2 - 1, k = Math.sqrt(1 - h * h), vit = 0.8 + Math.random() * 2.0;
+        this.rendu.emettre(m.pos.x, m.pos.y, m.pos.z, Math.cos(a) * k * vit + f.x * elan, h * vit + f.y * elan, Math.sin(a) * k * vit + f.z * elan, 0.12 + Math.random() * 0.16, 0.8 + Math.random() * 0.9, sorte);
+      }
       this.noter((c) => { c.achats++; }, true);
       this.rangerCarnet();
       this.afficherGarage();
@@ -608,6 +928,7 @@ class Partie {
     el.titre.hidden = true;
     if (this.appris || (this.invitation && el.versus)) {
       this.fondu(); this.ecran = 'lagon'; el.lagon.hidden = false; this.afficherPalmares(); el.jouer.focus({ preventScroll: true });
+      if (!this.invitation) this.annoncerMers();
       // Venu par un lien d'invitation : droit au duel, même pour une toute première visite.
       if (this.invitation && el.versus) { const code = this.invitation; this.invitation = ''; this.oublierInvitation(); this.ouvrirVersus(); this.rejoindreVersus(code); }
     }
@@ -618,6 +939,7 @@ class Partie {
   /** Le panneau du 1 contre 1 : créer un duel, le rejoindre, attendre l'autre, se dire prêt. */
   ouvrirVersus() {
     if (!el.versus) return;
+    if (this.mer.id !== 'recif') this.voyager('recif'); // le 1 contre 1 se court au récif, pour les deux joueurs
     el.versusNom.value = this.versus.moi.nom;
     el.versus.hidden = false;
     this.afficherVersus();
@@ -731,8 +1053,9 @@ class Partie {
     clearTimeout(this.versusTop);
     this.versusTop = setTimeout(() => {
       if (this.versus.phase !== 'course') return;
+      if (this.mer.id !== 'recif') this.allerA('recif');
       this.enVersus = true;
-      this.duel = null;
+      this.duel = null; this.mode = 'course'; this.majBarre();
       this.requin.hasard = hasardCommun(graine); // le même requin, au même moment, pour les deux
       this.demo = false;
       this.ecran = 'jeu';
@@ -800,19 +1123,25 @@ class Partie {
     this.fondu();
     this.demo = true;
     this.ecran = 'lagon';
+    this.ecranBoutique.fermer();
     el.hud.hidden = true;
     el.arrivee.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = el.rivaux.hidden = true;
     if (el.garage) el.garage.hidden = true;
+    if (el.carte) el.carte.hidden = true;
     el.lagon.hidden = false;
     this.porterTenue();
     this.afficherPalmares();
     this.recommencer();
+    this.annoncerMers();
   }
 
-  /** Quitte le menu et donne les commandes au joueur. duel : le rival défié ; rien pour un contre-la-montre. */
-  lancer(duel = null) {
+  /** Quitte le menu et donne les commandes au joueur. duel : le rival défié (rien pour un contre-la-montre) ;
+      mode : course, perles (la Chasse aux perles) ou traque. */
+  lancer(duel = null, mode = 'course') {
     this.finVersus();
-    this.duel = this.appris && rival(duel) ? duel : null;
+    this.mode = this.appris && (mode === 'perles' || mode === 'traque') ? mode : 'course';
+    this.duel = this.mode === 'course' && this.appris && rival(duel) ? duel : null;
+    this.majBarre();
     this.fondu();
     this.demo = false;
     this.ecran = 'jeu';
@@ -824,7 +1153,10 @@ class Partie {
   entrerEnCourse() {
     el.titre.hidden = el.lagon.hidden = el.reglages.hidden = el.bientot.hidden = el.defi.hidden = el.rivaux.hidden = true;
     if (el.versus) el.versus.hidden = true;
+    if (el.carte) el.carte.hidden = true;
+    if (el.annonce) el.annonce.hidden = true;
     if (el.garage) el.garage.hidden = true;
+    this.ecranBoutique.fermer();
     this.porterTenue();
     el.hud.hidden = false;
     this.sons.demarrer();
@@ -845,14 +1177,21 @@ class Partie {
     this.cotes = this.rendu.anneaux.map(() => null);
     this.chaineMax = 0; this.chainePrec = 0; this.anneauxPasses = 0; this.battementPrec = -10;
     this.chocs = 0; this.propres = 0; this.defiVu = ''; this.defiProchain = 0;
+    if (el.defiSuivi) { el.defiSuivi.textContent = ''; el.defiSuivi.dataset.etat = ''; } // rien ne reste de la course d'avant
+    // Ce qui se joue : la promenade des menus est une course sans enjeu ; la Chasse aux perles a son propre collier.
+    const genre = this.genre = this.demo ? 'course' : this.mode;
+    this.rendu.elans.changerPerles(genre === 'perles' ? perlesChasse(this.piste) : null);
     // Perles, veines et galerie : tout revient, rien n'est encore trouvé.
     this.perles = 0; this.perlesTour = 0; this.cotesPerles = this.rendu.elans.perles.map(() => null);
+    this.serie = 0; this.serieMax = 0; this.palier = 0; this.bipFin = 0;
     this.rendu.elans.rendre();
     this.veine = -1; this.veinesPrises = 0; this.secretTrouve = false;
-    // Le requin ne rôde qu'en course : ni dans la promenade des menus, ni à l'école (qui ne le fait jamais avancer).
+    // Le requin ne rôde qu'en course : ni dans la promenade des menus, ni à l'école (qui ne le fait jamais avancer),
+    // ni dans la Chasse aux perles. Dans la Traque, la créature de la mer part derrière Nao et ne le lâche plus.
     this.requin.armer();
-    if (this.demo) this.requin.ranger();
-    this.requinAvant = null; this.danger = 0; this.secousse = 0;
+    if (this.demo || genre !== 'course') this.requin.ranger();
+    if (genre === 'traque') this.traqueur.armer(); else this.traqueur.ranger();
+    this.requinAvant = null; this.traqueAvant = null; this.danger = 0; this.secousse = 0;
     this.commandes.vider();
     this.cam.pret = false;
     this.cam.face = 0;
@@ -861,9 +1200,9 @@ class Partie {
     this.fin = null; this.fete = null;
     this.ecartVu = null; this.ecartProchain = 0;
     // Ce que Nao poursuit : son rival en duel, sinon le fantôme de son record.
-    const defie = !this.demo && this.duel && this.parcours ? rival(this.duel) : null;
+    const defie = !this.demo && genre === 'course' && this.duel && this.parcours ? rival(this.duel) : null;
     this.rival = defie && this.parcours[defie.id] && this.rivaux.ouvert(defie.id) ? defie : null;
-    this.suivi = this.rival ? this.parcours[this.rival.id] : this.fantomeRecord;
+    this.suivi = this.rival ? this.parcours[this.rival.id] : genre === 'course' ? this.fantomeRecord : null;
     // En 1 contre 1, celui qu'on poursuit est l'autre joueur, dans sa propre robe : pas de course enregistrée, il nage en direct.
     if (this.enVersus) {
       const lui = this.versus.lui;
@@ -893,6 +1232,12 @@ class Partie {
     this.etat = 'decompte';
     this.decompte = this.demo ? 0.6 : DECOMPTE;
     if (!this.demo) this.sons.montee(DECOMPTE);
+    this.passage.jusqua = 0; // le dernier tour de la partie d'avant ne traîne pas sous le chrono
+    // Les deux épreuves nouvelles disent leur règle en une ligne, sous le chrono, pendant le décompte.
+    if (!this.demo && this.genre !== 'course') {
+      el.passage.textContent = this.genre === 'perles' ? 'Une minute : suis le collier de perles' : majuscule(this.mer.creature.nom) + ' est derrière toi : file !';
+      this.passage.jusqua = this.horloge + DECOMPTE + 2.5;
+    }
   }
 
   // ------------------------------------------------------------------ apprentissage en jouant
@@ -978,6 +1323,8 @@ class Partie {
       this.suivreProgres();
       this.suivreAnneaux();
       if (!this.demo) this.suivreElans();
+      if (this.genre !== 'course' && this.etat === 'course') this.pasEpreuve();
+      if (this.etat !== 'course') return; // la partie vient de finir
       if (this.enVersus && this.tics % 6 === 0) this.versus.image(this.temps, m.pos.x, m.pos.y, m.pos.z, m.yaw, m.pitch, this.visuel.roulis, this.progres);
       if (this.tics % 6 === 0 && !this.demo) this.enregistrement.push([+m.pos.x.toFixed(2), +m.pos.y.toFixed(2), +m.pos.z.toFixed(2), Math.round(m.yaw), Math.round(m.pitch), Math.round(this.visuel.roulis)]);
       return;
@@ -990,17 +1337,20 @@ class Partie {
     this.securiteFond();
   }
 
-  /** La rencontre avec le requin : l'alerte, puis la morsure ou l'esquive (voir js/predateur.js). */
+  /** La rencontre avec la créature de la mer (le requin au récif) : l'alerte, puis la morsure ou l'esquive (voir js/predateur.js). */
   pasRequin() {
     const m = this.moteur, q = this.requin, r = this.rendu;
     this.requinAvant = q.actif ? q.pose : null;
     const ev = q.pas(DT, m.pos, this.dernierS, m.speed, m.airborne);
     if (!ev) return;
     if (ev.type === 'alerte') {
-      if (this.requinsVus < 3 && !this.auto) {
-        this.dire('Requin ! Écarte-toi quand il charge', 'rouge', 2.2, 'moyen');
-        memoire(CLE_REQUIN, String(++this.requinsVus));
-      } else this.dire('Requin !', 'rouge', 1.3, 'grand');
+      const c = this.mer.creature, cle = c.id === 'requin' ? CLE_REQUIN : CLE_REQUIN + '.' + c.id;
+      const vues = c.id in this.creaturesVues ? this.creaturesVues[c.id] : Number(memoire(cle)) || 0;
+      if (vues < 3 && !this.auto) {
+        this.dire(c.conseil || c.cri, 'rouge', 2.2, 'moyen');
+        this.creaturesVues[c.id] = vues + 1;
+        memoire(cle, String(vues + 1));
+      } else this.dire(c.cri, 'rouge', 1.3, c.cri.length > 10 ? 'moyen' : 'grand');
       this.sons.requin(); vibrer(40);
     } else if (ev.type === 'morsure') {
       m.mordre(ev.garde, ev.sonne);
@@ -1014,6 +1364,31 @@ class Partie {
       this.sons.esquive(ev.parfaite); vibrer(ev.parfaite ? [20, 30, 20] : 20);
       r.gerbe(q.x, q.y, q.z, 22, 2.6, 0); // sa gueule claque dans le vide
     }
+  }
+
+  /** Chasse aux perles : le temps file. Traque : la créature gagne du terrain. Chaque médaille passée se fête en route. */
+  pasEpreuve() {
+    const m = this.moteur, perles = this.genre === 'perles', s = seuils(this.mer.id, this.genre);
+    const valeur = perles ? this.perles : this.temps;
+    while (this.palier < 3 && valeur >= s[this.palier]) {
+      this.dire(NOMS[this.palier] + ' !', 'or', 1.1, 'moyen');
+      this.sons.tour(this.palier === 2); vibrer(20);
+      this.palier++;
+    }
+    if (perles) {
+      const reste = CHASSE.duree - this.temps, n = Math.ceil(reste);
+      if (n <= 5 && n > 0 && n !== this.bipFin) { this.bipFin = n; this.sons.bip(false); }
+      if (reste <= 0) { this.sons.arrivee(); this.finirEpreuve(); }
+      return;
+    }
+    const q = this.traqueur;
+    this.traqueAvant = q.pose;
+    if (q.pas(DT, this.progres, m.pos) !== 'pris') return;
+    this.dire('Rattrapé !', 'rouge', 1.6, 'grand');
+    this.sons.morsure(); this.sons.intensite(0); vibrer([70, 40, 110]);
+    this.secousse = 1; this.danger = 1.6;
+    this.rendu.gerbe(m.pos.x, m.pos.y, m.pos.z, 34, 3.2, 0);
+    this.finirEpreuve();
   }
 
   securiteFond() {
@@ -1041,13 +1416,14 @@ class Partie {
       this.debutTour = this.temps;
       this.tempsTours.push(t);
       if (this.demo) return; // la promenade des menus ne s'arrête pas
-      const ec = faits < TOURS ? this.ecartFantome() : null;
+      const libre = this.genre !== 'course'; // Chasse aux perles et Traque : on tourne tant que l'épreuve dure
+      const ec = !libre && faits < this.tours ? this.ecartFantome() : null;
       el.passage.textContent = 'Tour ' + faits + '   ' + formatTemps(t) + (ec === null ? '' : '   ' + formatEcart(ec));
       this.passage.jusqua = this.horloge + 3;
-      if (faits >= TOURS) { this.sons.arrivee(); this.finir(); return; }
-      this.sons.tour(faits === TOURS - 1);
+      if (!libre && faits >= this.tours) { this.sons.arrivee(); this.finir(); return; }
+      this.sons.tour(!libre && faits === this.tours - 1);
     }
-    this.tour = clamp(this.toursFaits + 1, 1, TOURS);
+    this.tour = this.genre !== 'course' ? this.toursFaits + 1 : clamp(this.toursFaits + 1, 1, this.tours);
   }
 
   suivreAnneaux() {
@@ -1069,15 +1445,31 @@ class Partie {
   /** Perles, veines de courant, galerie secrète : ce qui se mérite hors de la trajectoire (voir js/recif.js). */
   suivreElans() {
     const m = this.moteur, p = m.pos, E = this.rendu.elans;
+    const chasse = this.genre === 'perles';
     E.perles.forEach((a, i) => {
       const lx = p.x - a.p.x, ly = p.y - a.p.y, lz = p.z - a.p.z;
-      const axe = lx * a.t.x + ly * a.t.y + lz * a.t.z;
-      if (!a.prise && this.cotesPerles[i] !== null && Math.sign(axe) !== Math.sign(this.cotesPerles[i]) && Math.abs(axe) < 3 && lx * lx + ly * ly + lz * lz - axe * axe < a.rayon * a.rayon) {
+      const axe = lx * a.t.x + ly * a.t.y + lz * a.t.z, cote2 = lx * lx + ly * ly + lz * lz - axe * axe;
+      const passe = !a.prise && this.cotesPerles[i] !== null && Math.sign(axe) !== Math.sign(this.cotesPerles[i]) && Math.abs(axe) < 3;
+      if (passe && cote2 < a.rayon * a.rayon) {
         E.prendre(i);
-        m.elan(ELAN_PERLE, GLISSE_PERLE); this.cam.coup = 3.5;
         this.perles++;
-        this.dire('Perle  +' + ELAN_PERLE + ' m/s', 'or', 0.9, 'moyen');
-        this.sons.perle(this.perlesTour++); vibrer(18);
+        if (chasse) {
+          // Le collier : chaque perle pousse un peu ; à partir de cinq d'affilée, l'eau glisse et Nao prend de la vitesse.
+          this.serie++; this.serieMax = Math.max(this.serieMax, this.serie);
+          const lance = this.serie >= CHASSE.serie;
+          m.elan(CHASSE.elan, lance ? CHASSE.glisse : 0); this.cam.coup = lance ? 2.2 : 1;
+          if (this.serie === CHASSE.serie) this.dire('Série ! L\'eau glisse', 'lagon', 1.0, 'moyen');
+          else if (this.serie % 10 === 0) this.dire('Série ×' + this.serie, 'or', 0.9, 'moyen');
+          this.sons.perle(Math.min(11, this.serie - 1)); vibrer(10);
+        } else {
+          m.elan(ELAN_PERLE, GLISSE_PERLE); this.cam.coup = 3.5;
+          this.dire('Perle  +' + ELAN_PERLE + ' m/s', 'or', 0.9, 'moyen');
+          this.sons.perle(this.perlesTour++); vibrer(18);
+        }
+      } else if (chasse && passe && cote2 < 100) {
+        // Passée à côté : la série retombe (une perle de l'autre bout du circuit, elle, ne compte pas).
+        if (this.serie >= CHASSE.serie) this.dire('Série perdue', 'blanc', 0.8, 'moyen');
+        this.serie = 0;
       }
       this.cotesPerles[i] = axe;
     });
@@ -1092,7 +1484,7 @@ class Partie {
     }
     this.veine = v;
     // La galerie : on la découvre en y entrant pour de bon, derrière la paroi.
-    if (!this.secretTrouve && p.z < -27 && p.y < -3 && distGalerie(p.x, p.z) < 3) {
+    if (!this.secretTrouve && dansSecret(p)) {
       this.secretTrouve = true;
       this.dire('Passage secret !', 'or', 1.6, 'moyen');
       this.sons.secret(); vibrer([20, 40, 20]);
@@ -1102,24 +1494,27 @@ class Partie {
   finir() {
     this.etat = 'arrivee';
     this.requin.ranger();
-    const avant = medailles(this.record);
+    const id = this.mer.id, ouvertes = this.mersOuvertes().map((x) => x.id);
+    const avant = this.medailles(this.record), avantRecif = this.medaillesRecif();
     this.nouveauRecord = !(this.record > 0) || this.temps < this.record;
     if (this.nouveauRecord) {
-      this.record = this.temps;
+      this.record = this.recordsMer[id] = this.temps;
       this.fantomeRecord = { temps: this.temps, images: this.enregistrement };
-      memoire(CLE_RECORD, String(this.temps));
-      memoire(CLE_FANTOME, JSON.stringify(this.fantomeRecord));
+      memoire(cleRecord(id), String(this.temps));
+      memoire(cleFantome(id), JSON.stringify(this.fantomeRecord));
     }
-    const gagnees = medailles(this.temps), total = medailles(this.record);
+    const gagnees = this.medailles(this.temps), total = this.medailles(this.record);
     // Coquillages : un par anneau, une prime d'arrivée, une de record, et chaque médaille payée une fois.
-    this.garage.medailles = total;
     const gain = this.auto ? null : gainsCourse({ anneaux: this.anneauxPasses, perles: this.perles, nouveauRecord: this.nouveauRecord, medaillesAvant: avant, medaillesApres: total });
     // Le défi du jour : payé une fois, le jour où il est réussi dans une course finie.
-    const defi = this.auto ? null : this.defis.finir(this.chiffres(), avant);
+    const defi = this.auto || id !== 'recif' ? null : this.defis.finir(this.chiffres(), avantRecif); // le défi du jour est celui du récif
     if (gain && defi && defi.prime > 0) { gain.total += defi.prime; gain.lignes.push(['Défi', defi.prime]); }
     // Le duel : il suffit d'arriver avant le rival ; la prime est payée à la première victoire, et le suivant s'ouvre.
     const duel = !this.auto && this.rival && !this.enVersus ? this.rivaux.juger(this.rival.id, this.temps, this.suivi.temps) : null;
     if (gain && duel && duel.prime > 0) { gain.total += duel.prime; gain.lignes.push(['Duel', duel.prime]); }
+    // Les médailles de l'Odyssée viennent de bouger (temps de course, rival battu) : une mer s'ouvre peut-être.
+    this.majPalmares();
+    const neuve = this.mersOuvertes().find((x) => !ouvertes.includes(x.id)) || null;
     if (gain) this.garage.gagner(gain.total);
     if (el.arriveeGain) {
       el.arriveeGain.hidden = !gain;
@@ -1137,14 +1532,14 @@ class Partie {
         }
         el.gainDetail.textContent = detail.join(' · ');
       }
-      const offre = this.garage.aPortee();
+      const offre = this.aPortee();
       el.versGarage.hidden = !offre;
       if (offre) el.versGarage.textContent = 'Garage : ' + offre.article.nom + ' ›';
     }
     el.arriveeTitre.textContent = duel && duel.prime > 0 ? 'Victoire !' : total > avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : this.nouveauRecord ? 'Nouveau record !' : 'Arrivée';
     this.ecrire(el.arriveeTemps, formatTemps(0.001));
     // Le podium arrive vide ; la séquence de fin y frappe les médailles une par une.
-    el.podium.replaceChildren(...MEDAILLES.map((md) => {
+    el.podium.replaceChildren(...this.podium.map((md) => {
       const d = document.createElement('div');
       d.className = 'medaille ' + md.nom;
       const nom = document.createElement('b'); nom.textContent = md.titre;
@@ -1152,7 +1547,7 @@ class Partie {
       d.append(nom, t);
       return d;
     }));
-    const suivante = MEDAILLES[total];
+    const suivante = this.podium[total];
     el.arriveeSuite.textContent = suivante
       ? suivante.titre + ' : il te manque ' + (this.record - suivante.temps).toFixed(2).replace('.', ',') + ' s'
       : 'Les trois médailles sont à toi. Bats ton fantôme !';
@@ -1163,18 +1558,19 @@ class Partie {
       const nom = this.rival.nom, de = formatAvance(duel.ecart);
       if (!duel.victoire) { el.arriveeSuite.textContent = nom + ' te devance ' + de + '. Prends ta revanche !'; bouton = 'Revanche'; }
       else if (duel.prime > 0 && duel.suivant) { el.arriveeSuite.textContent = 'Tu bats ' + nom + ' ' + de + '. ' + duel.suivant.nom + ' t\'attend !'; this.duelSuivant = duel.suivant.id; bouton = 'Défier ' + duel.suivant.nom; }
-      else if (duel.prime > 0) el.arriveeSuite.textContent = 'Tu bats ' + nom + ' ' + de + '. Le récif a sa nouvelle légende !';
+      else if (duel.prime > 0) el.arriveeSuite.textContent = 'Tu bats ' + nom + ' ' + de + '. Te voilà la légende des lieux !';
       else el.arriveeSuite.textContent = 'Tu bats encore ' + nom + ', ' + de + '.';
     }
+    if (neuve) el.arriveeSuite.textContent = 'Nouvelle mer ouverte : ' + neuve.nom + ' !';
     el.rejouer.textContent = bouton;
     el.rejouer.disabled = false;
     el.arriveeDetail.textContent = this.tempsTours.map((t, i) => 'T' + (i + 1) + ' ' + formatTemps(t)).join('   ')
-      + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * TOURS + ' · Chaîne ×' + this.chaineMax
+      + '\nAnneaux ' + this.anneauxPasses + '/' + this.rendu.anneaux.length * this.tours + ' · Chaîne ×' + this.chaineMax
       + (defi && !defi.reussi ? ' · ' + defi.texte : this.nouveauRecord ? '' : ' · Record ' + formatTemps(this.record));
     this.message.jusqua = 0;
     this.qualite.jusqua = 0;
     this.sons.guide(0);
-    if (gagnees > 0 || this.nouveauRecord || (defi && defi.prime > 0) || (duel && duel.victoire)) this.sons.reussi();
+    if (gagnees > 0 || this.nouveauRecord || (defi && defi.prime > 0) || (duel && duel.victoire) || neuve) this.sons.reussi();
     this.noter((c) => { c.finies++; c.temps.push(+this.temps.toFixed(2)); if (c.temps.length > 12) c.temps.shift(); });
     this.rangerCarnet();
     this.afficherPalmares();
@@ -1200,6 +1596,87 @@ class Partie {
     if (sansAnimation) this.passerFin(true);
   }
 
+  /** La fin d'une Chasse aux perles ou d'une Traque : le score, ses médailles, les coquillages, sur la même carte que la course. */
+  finirEpreuve() {
+    const genre = this.genre, perles = genre === 'perles', id = this.mer.id, o = this.odyssee;
+    const score = perles ? this.perles : +this.temps.toFixed(2);
+    this.etat = 'arrivee';
+    this.requin.ranger(); this.traqueur.ranger();
+    const ouvertes = this.mersOuvertes().map((x) => x.id);
+    const sans = { record: false, ancien: o.score(id, genre), avant: o.medailles(id, genre), apres: o.medailles(id, genre) };
+    const r = this.auto ? sans : o.noter(id, genre, score);
+    this.nouveauRecord = r.record;
+    this.majPalmares();
+    const neuve = this.mersOuvertes().find((x) => !ouvertes.includes(x.id)) || null;
+    // Coquillages : les anneaux, le score, une prime d'épreuve, une de record, et chaque médaille payée une fois.
+    let gain = null;
+    if (!this.auto) {
+      const lignes = [];
+      if (this.anneauxPasses > 0) lignes.push(['Anneaux', this.anneauxPasses * GAINS.anneau]);
+      lignes.push(perles ? ['Perles', Math.floor(score / 2)] : ['Traque', Math.floor(score / 3)], ['Épreuve', 10]);
+      if (r.record) lignes.push(['Record', GAINS.record]);
+      for (let i = r.avant; i < r.apres; i++) lignes.push([NOMS[i], GAINS.medailles[i]]);
+      gain = { total: lignes.reduce((t, l) => t + l[1], 0), lignes };
+      this.garage.gagner(gain.total);
+    }
+    if (el.arriveeGain) {
+      el.arriveeGain.hidden = !gain;
+      if (gain) {
+        this.ecrire(el.gainTotal, '+0');
+        const primes = gain.lignes.filter((l) => NOMS.includes(l[0]));
+        const detail = gain.lignes.filter((l) => !primes.includes(l) && l[1] > 0).map((l) => l[0] + ' ' + l[1]);
+        if (primes.length) detail.push((primes.length > 1 ? 'Médailles ' : 'Médaille ') + primes.reduce((t, l) => t + l[1], 0));
+        el.gainDetail.textContent = detail.join(' · ');
+      }
+      const offre = this.aPortee();
+      el.versGarage.hidden = !offre;
+      if (offre) el.versGarage.textContent = 'Garage : ' + offre.article.nom + ' ›';
+    }
+    const s = seuils(id, genre), total = r.apres, meilleur = o.score(id, genre);
+    const ecrit = (v) => (perles ? Math.round(v) + (Math.round(v) > 1 ? ' perles' : ' perle') : formatTemps(Math.max(0.001, v)));
+    el.arriveeTitre.textContent = total > r.avant ? 'Médaille ' + ['', 'de bronze', 'd\'argent', 'd\'or'][total] + ' !' : r.record && r.ancien > 0 ? 'Nouveau record !' : perles ? 'Temps écoulé' : 'Rattrapé !';
+    this.ecrire(el.arriveeTemps, ecrit(0));
+    el.podium.replaceChildren(...s.map((v, k) => {
+      const d = document.createElement('div');
+      d.className = 'medaille ' + CLASSES[k];
+      const nom = document.createElement('b'); nom.textContent = NOMS[k];
+      const t = document.createElement('span'); t.textContent = perles ? v + ' perles' : v + ' s';
+      d.append(nom, t);
+      return d;
+    }));
+    const manque = total < 3 ? s[total] - meilleur : 0;
+    el.arriveeSuite.textContent = total >= 3 ? 'Les trois médailles sont à toi. Bats ton record !'
+      : NOMS[total] + ' : ' + (perles ? 'encore ' + manque + (manque > 1 ? ' perles' : ' perle') : 'tiens ' + manque.toFixed(1).replace('.', ',') + ' s de plus');
+    if (neuve) el.arriveeSuite.textContent = 'Nouvelle mer ouverte : ' + neuve.nom + ' !';
+    this.duelSuivant = null;
+    el.rejouer.textContent = 'Rejouer';
+    el.rejouer.disabled = false;
+    el.arriveeDetail.textContent = (perles ? 'Plus longue série ×' + this.serieMax : 'Perles ' + this.perles + ' · Chaîne ×' + this.chaineMax)
+      + ' · Tours ' + this.toursFaits + ' · Anneaux ' + this.anneauxPasses
+      + (r.record ? '' : ' · Record ' + (perles ? meilleur + ' perles' : formatTemps(meilleur)));
+    if (perles) this.message.jusqua = 0;
+    this.qualite.jusqua = 0;
+    this.sons.guide(0);
+    if (total > r.avant || r.record || neuve) this.sons.reussi();
+    this.noter((c) => { c.finies++; c.epreuves = (c.epreuves || 0) + 1; });
+    this.rangerCarnet();
+    this.afficherPalmares();
+    el.arrivee.hidden = false;
+    el.hud.dataset.fin = '1';
+    const lignes = [...el.arrivee.querySelectorAll('.carte > *')];
+    lignes.forEach((l) => l.classList.remove('vu'));
+    const tGain = 1.9 + 0.3 * total, tSuite = tGain + (gain ? 0.85 : 0.1);
+    this.fin = {
+      debut: this.horloge, total, gain: gain ? gain.total : 0, medaillesVues: 0, dernierTic: -1, fini: false,
+      quand: new Map(lignes.map((l) => [l, l === el.arriveeTitre ? 0.35 : l === el.arriveeTemps ? 0.7 : l === el.podium ? 1.7 : l === el.arriveeGain ? tGain : (l === el.arriveeSuite || l === el.arriveeDetail) ? tSuite : tSuite + 0.3])),
+      tGain, duree: tSuite + 0.3, valeur: (doux) => ecrit(score * doux),
+    };
+    this.fete = { debut: this.horloge + 0.45, vrille: total > r.avant || r.record, gerbe: false };
+    let sansAnimation = false;
+    try { sansAnimation = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { /* vieux navigateur */ }
+    if (sansAnimation) this.passerFin(true);
+  }
+
   /** Fait avancer la séquence de fin, image après image. */
   sequenceFin() {
     const f = this.fin;
@@ -1208,7 +1685,7 @@ class Partie {
     for (const [ligne, quand] of f.quand) if (t >= quand && !ligne.classList.contains('vu')) ligne.classList.add('vu');
     // Le temps défile de zéro jusqu'au temps final, en ralentissant sur la fin.
     const u = clamp01((t - 0.7) / 0.8), doux = 1 - (1 - u) * (1 - u) * (1 - u);
-    this.ecrire(el.arriveeTemps, formatTemps(Math.max(0.001, this.temps * doux)));
+    this.ecrire(el.arriveeTemps, f.valeur ? f.valeur(doux) : formatTemps(Math.max(0.001, this.temps * doux)));
     // Les médailles gagnées sont frappées l'une après l'autre.
     while (f.medaillesVues < f.total && t >= 1.9 + 0.3 * f.medaillesVues) {
       const md = el.podium.children[f.medaillesVues];
@@ -1245,7 +1722,7 @@ class Partie {
 
   // ------------------------------------------------------------------ messages
   dire(texte, couleur, duree, taille) {
-    el.message.textContent = texte;
+    el.message.textContent = texte.replace(/-/g, '\u2060-\u2060'); // « Écarte-toi » ne se coupe pas en bout de ligne
     el.message.className = 'message ' + couleur + ' ' + taille;
     this.message.jusqua = this.horloge + duree;
   }
@@ -1296,6 +1773,22 @@ class Partie {
     r.visage(mi.rx, mi.ry, mi.attention, mi.clin, mi.joie, mi.fronce);
   }
 
+  /** Le sonar : dans la Traque, un hublot montre la créature dans le dos de Nao. Le rond est dessiné par js/rendu.js, à la place du cadre de la page. */
+  montrerSonar(oui) {
+    const S = this.rendu.sonar;
+    if (!el.sonar || !S) return;
+    if (S.actif !== oui) { S.actif = oui; el.sonar.hidden = !oui; this.cadreSonar = oui; }
+    if (!oui) return;
+    if (this.cadreSonar) { // mesuré à l'ouverture et quand l'écran change de taille, jamais à chaque image
+      this.cadreSonar = false;
+      const c = el.sonar.getBoundingClientRect(), bord = 2;
+      S.x = c.left + bord; S.y = c.top + bord; S.taille = c.width - 2 * bord;
+    }
+    S.ecart = this.traqueur.ecart;
+    const etat = S.ecart < 7 ? 'danger' : S.ecart < 15 ? 'pres' : 'loin';
+    if (el.sonar.dataset.etat !== etat) el.sonar.dataset.etat = etat;
+  }
+
   image(dt, alpha) {
     const m = this.moteur, a = this.avant, r = this.rendu, T = m.T;
     const x = a.x + (m.pos.x - a.x) * alpha, y = a.y + (m.pos.y - a.y) * alpha, z = a.z + (m.pos.z - a.z) * alpha;
@@ -1303,10 +1796,13 @@ class Partie {
 
     // Le requin, montré entre deux pas de simulation comme Nao ; et le rouge qui gagne les bords de l'écran quand il approche.
     if (r.vie) {
-      const q = this.requin, b = q.pose, av = this.requinAvant;
+      // Dans la Traque, c'est la créature de la mer qu'on montre, derrière Nao ; ailleurs, le prédateur qui vient en face.
+      const tq = this.traqueur, traque = tq.actif, q = this.requin, b = traque ? tq.pose : q.pose, av = traque ? this.traqueAvant : this.requinAvant;
       if (b.actif && av && av.actif) { b.x = av.x + (b.x - av.x) * alpha; b.y = av.y + (b.y - av.y) * alpha; b.z = av.z + (b.z - av.z) * alpha; b.cap = av.cap + deltaAngle(av.cap, b.cap) * alpha; }
       r.vie.montrerRequin(b, dt);
-      const menace = q.actif && q.etat !== 'fuite' && this.etat === 'course' ? clamp01(1.15 - q.distance / REQUIN.avance) * (0.55 + 0.2 * Math.sin(this.horloge * 12)) : 0;
+      this.montrerSonar(traque && this.etat === 'course' && !this.demo);
+      const menace = this.etat !== 'course' ? 0 : traque ? clamp01(1.3 - tq.ecart / 13) * (0.5 + 0.2 * Math.sin(this.horloge * 12))
+        : q.actif && q.etat !== 'fuite' ? clamp01(1.15 - q.distance / REQUIN.avance) * (0.55 + 0.2 * Math.sin(this.horloge * 12)) : 0;
       this.danger = Math.max(menace, this.danger - dt * 2.2);
       if (el.danger) { const o = clamp01(this.danger).toFixed(2); if (el.danger.style.opacity !== o) el.danger.style.opacity = o; }
     }
@@ -1352,18 +1848,35 @@ class Partie {
 
     // Sillage : deux filets de bulles partent des pointes de la queue, plus denses avec la vitesse et la chaîne.
     if (!m.airborne && this.etat !== 'decompte') {
-      const genre = this.sillageVu.genre; // 0 bulles, 2 lucioles, 3 étoiles
-      this.bulles += Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 26 : 11 + m.chain * 1.5) * dt;
+      const genre = this.sillageVu.genre; // 0 bulles, 2 lucioles, 3 étoiles, 4 pétales, 5 flocons, 6 arc-en-ciel, 7 comète
+      let cadence = Math.max(0, m.speed - 2) * (m.boost || m.speed > 9.8 ? 26 : 11 + m.chain * 1.5); // particules par seconde
+      if (genre === 6 && cadence > 0) cadence = Math.max(cadence, m.speed * 14); // un ruban ne doit pas se défaire en perles : au moins 7 particules par mètre de chaque côté
+      this.bulles += cadence * dt;
       const f = m.avant({});
       const cx = Math.cos(yaw * DEG), cz = Math.sin(yaw * DEG); // travers de Nao
       while (this.bulles >= 1) {
         this.bulles -= 1;
+        if (genre === 4 || genre === 5) { if (Math.random() < (genre === 4 ? 0.68 : 0.5)) continue; } // pétales et flocons sont gros : il en faut moins
+        else if (genre === 6) {
+          // Arc-en-ciel : deux rubans nets, une particule à gauche puis une à droite, sans hasard, pour que les couleurs se suivent.
+          // Chaque particule fait 2,6 fois l'écart qui la sépare de la suivante : elles se fondent en un ruban, plus fin quand il est plus serré.
+          this.ruban = !this.ruban;
+          const bord = this.ruban ? 0.3 : -0.3, suit = m.speed * 0.3;
+          const fin = clamp(5.2 * m.speed / Math.max(1, cadence), 0.16, 0.34);
+          r.emettre(x - f.x * 1.3 + cx * bord, y - f.y * 1.3, z - f.z * 1.3 + cz * bord, f.x * suit, f.y * suit, f.z * suit, fin * (0.95 + Math.random() * 0.1), 1.3 + Math.random() * 0.4, 6);
+          continue;
+        }
         const cote = (Math.random() < 0.5 ? -1 : 1) * (0.2 + Math.random() * 0.22), gros = Math.random() < 0.05;
         const ex = x - f.x * 1.3 + cx * cote + (Math.random() - 0.5) * 0.16, ey = y - f.y * 1.3 + (Math.random() - 0.5) * 0.2, ez = z - f.z * 1.3 + cz * cote + (Math.random() - 0.5) * 0.16;
         // Lucioles et étoiles gardent un peu de l'élan de Nao : elles traînent derrière lui au lieu de rester sur place.
         const elan = m.speed * (0.35 + Math.random() * 0.25);
         if (genre === 2) r.emettre(ex, ey, ez, cx * cote * 0.4 + f.x * elan, (Math.random() - 0.4) * 0.3 + f.y * elan, cz * cote * 0.4 + f.z * elan, gros ? 0.24 : 0.10 + Math.random() * 0.08, 1.5 + Math.random() * 1.3, 2);
         else if (genre === 3) r.emettre(ex, ey + (Math.random() - 0.5) * 0.3, ez, cx * cote * 0.8 + f.x * elan, (Math.random() - 0.5) * 0.5 + f.y * elan, cz * cote * 0.8 + f.z * elan, gros ? 0.34 : 0.13 + Math.random() * 0.12, 1.1 + Math.random() * 1.2, 3);
+        // Pétales et flocons s'écartent de la queue, puis descendent en tournoyant.
+        else if (genre === 4) r.emettre(ex, ey + (Math.random() - 0.5) * 0.3, ez, cx * cote * 0.9 + f.x * elan, (Math.random() - 0.3) * 0.5 + f.y * elan, cz * cote * 0.9 + f.z * elan, gros ? 0.28 : 0.12 + Math.random() * 0.10, 1.5 + Math.random() * 1.2, 4);
+        else if (genre === 5) r.emettre(ex, ey + (Math.random() - 0.5) * 0.3, ez, cx * cote * 0.7 + f.x * elan, (Math.random() - 0.3) * 0.4 + f.y * elan, cz * cote * 0.7 + f.z * elan, gros ? 0.24 : 0.09 + Math.random() * 0.09, 1.6 + Math.random() * 1.3, 5);
+        // Comète : une seule traîne, au milieu de la queue, serrée à la naissance ; elle s'étire et s'éteint derrière Nao.
+        else if (genre === 7) r.emettre(x - f.x * 1.3 + cx * cote * 0.3 + (Math.random() - 0.5) * 0.08, y - f.y * 1.3 + (Math.random() - 0.5) * 0.12, z - f.z * 1.3 + cz * cote * 0.3 + (Math.random() - 0.5) * 0.08, f.x * elan * 0.5, f.y * elan * 0.5 + (Math.random() - 0.5) * 0.2, f.z * elan * 0.5, gros ? 0.38 : 0.16 + Math.random() * 0.08, 0.9 + Math.random() * 0.6, 7);
         else r.emettre(ex, ey, ez, cx * cote * 0.5, 0.15, cz * cote * 0.5, gros ? 0.07 + Math.random() * 0.03 : 0.02 + Math.random() * 0.04, 1.1 + Math.random() * 1.1, 0);
       }
     }
@@ -1546,7 +2059,7 @@ class Partie {
     };
     const d = this._d || (this._d = {});
     // Quand le requin arrive, la caméra prend un mètre de hauteur et un peu de recul : on le voit par-dessus Nao.
-    const menace = this.requin.actif && this.requin.etat !== 'fuite' && this.etat === 'course' ? 1 : 0;
+    const menace = this.etat === 'course' && ((this.requin.actif && this.requin.etat !== 'fuite') || (this.traqueur.actif && this.traqueur.ecart < 12)) ? 1 : 0;
     c.alerte = c.pret ? (c.alerte || 0) + (menace - (c.alerte || 0)) * (1 - Math.exp(-3.5 * dt)) : 0;
     if (!c.pret) {
       c.yaw = m.capRoute; c.pitch = 0; c.roll = 0; c.dist = DISTANCE; c.fov = 60;
@@ -1594,7 +2107,8 @@ class Partie {
     if (this.demo) face = 1;
     else if (this.etat === 'decompte') { const u = invLerp(0.1, 0.86, 1 - this.decompte / DECOMPTE); face = 1 - u * u * (3 - 2 * u); }
     else if (!this.demo && this.etat === 'arrivee') { c.face = Math.min(1, c.face + dt / 1.7); face = c.face * c.face * (3 - 2 * c.face); }
-    const auGarage = this.ecran === 'garage', rayonSillage = auGarage && this.rayon === 'sillage';
+    const enBoutique = this.ecran === 'boutique', auGarage = this.ecran === 'garage' || enBoutique; // la Boutique montre Nao comme le Garage
+    const rayonSillage = auGarage && (enBoutique ? this.rayonEssai : this.rayon) === 'sillage';
     const plan = rayonSillage ? PLANS.sillages : auGarage ? PLANS.robes : this.ecran === 'titre' ? PLANS.titre
       : this.demo ? PLANS.lagon : this.etat === 'arrivee' ? PLANS.arrivee : PLANS.depart;
     const vite = this.demo ? 1 - Math.exp(-2.6 * dt) : 1;
@@ -1653,14 +2167,25 @@ class Partie {
   infos(dt) {
     const m = this.moteur, T = m.T, t = this.horloge;
     if (this.demo) return;
+    const genre = this.genre, id = this.mer.id;
+    if (genre !== 'course') {
+      // Chasse aux perles : le temps qui reste et les perles cueillies. Traque : le temps tenu et l'avance sur la créature.
+      const perles = genre === 'perles', s = seuils(id, genre), meilleur = this.odyssee.score(id, genre), n = this.odyssee.medailles(id, genre);
+      this.ecrire(el.chrono, formatTemps(Math.max(0.001, perles ? CHASSE.duree - this.temps : this.temps)));
+      this.ecrire(el.tour, perles ? 'PERLES ' + this.perles : this.traqueur.actif ? 'AVANCE ' + Math.max(0, Math.round(this.traqueur.ecart)) + ' m' : 'LA TRAQUE');
+      this.ecrire(el.record, 'Record  ' + (meilleur > 0 ? (perles ? meilleur + ' perles' : formatTemps(meilleur)) : 'aucun'));
+      const vise = Math.max(n, this.palier); // la prochaine médaille à décrocher : celles déjà passées dans cette manche ne comptent plus
+      this.ecrire(el.objectif, vise < 3 ? 'Objectif  ' + NOMS[vise] + ' ' + s[vise] + (perles ? ' perles' : ' s') : 'Trois médailles');
+    } else {
     this.ecrire(el.chrono, formatTemps(Math.max(0.001, this.temps)));
-    this.ecrire(el.tour, 'TOUR ' + this.tour + '/' + TOURS);
+    this.ecrire(el.tour, 'TOUR ' + this.tour + '/' + this.tours);
     this.ecrire(el.record, 'Record  ' + formatTemps(this.record));
-    const visee = MEDAILLES[medailles(this.record)];
+    const visee = this.podium[this.medailles(this.record)];
     this.ecrire(el.objectif, this.enVersus ? '1 contre 1  ' + this.rival.nom + (this.versus.manches[0] + this.versus.manches[1] ? '  ' + this.versus.manches[0] + ' – ' + this.versus.manches[1] : '') : this.rival ? 'Duel  ' + this.rival.nom + ' ' + formatTemps(this.suivi.temps) : visee ? 'Objectif  ' + visee.titre + ' ' + formatTemps(visee.temps) : 'Trois médailles');
+    }
     if (el.defiSuivi && t >= this.defiProchain) {
       this.defiProchain = t + 0.25;
-      const suivi = this.ecole ? { texte: '', etat: '' } : this.defis.suivre(this.chiffres(), medailles(this.record));
+      const suivi = this.ecole || id !== 'recif' || genre !== 'course' ? { texte: '', etat: '' } : this.defis.suivre(this.chiffres(), this.medaillesRecif());
       if (suivi.texte + suivi.etat !== this.defiVu) {
         // Le moment où la condition est remplie se fête d'un mot : il ne reste qu'à finir la course.
         if (suivi.etat === 'bon' && this.defiVu && !this.auto && this.etat === 'course') { this.dire('Défi tenu : finis la course !', 'or', 1.6, 'moyen'); this.sons.reussi(); }
@@ -1726,16 +2251,24 @@ class Partie {
   avancement() {
     if (!el.barreTours) return;
     const L = this.piste.longueur, enCourse = this.etat === 'course';
-    const fait = enCourse ? clamp(this.progres / L, 0, TOURS) : 0;
+    let fait = 0, segments = this.tours;
+    if (this.genre === 'course') fait = enCourse ? clamp(this.progres / L, 0, this.tours) : 0;
+    else {
+      // Trois segments, un par médaille : chacun se remplit du seuil d'avant jusqu'au sien.
+      const s = seuils(this.mer.id, this.genre), v = this.genre === 'perles' ? this.perles : this.temps;
+      segments = 3;
+      fait = this.etat === 'decompte' ? 0 : v >= s[2] ? 3 : v >= s[1] ? 2 + (v - s[1]) / (s[2] - s[1]) : v >= s[0] ? 1 + (v - s[0]) / (s[1] - s[0]) : v / s[0];
+    }
     const cle = Math.round(fait * 400);
     if (this.cache.barre !== cle) {
       this.cache.barre = cle;
-      for (let i = 0; i < TOURS; i++) el.barreTours.children[i].firstChild.style.transform = 'scaleX(' + clamp01(fait - i).toFixed(3) + ')';
+      const barres = el.barreTours.children;
+      for (let i = 0; i < segments && barres[i] && barres[i].firstChild; i++) barres[i].firstChild.style.transform = 'scaleX(' + clamp01(fait - i).toFixed(3) + ')';
     }
     const enDirect = this.enVersus && this.versus.lui && this.versus.lui.fini === null && !this.versus.lui.parti && this.versus.images.length > 0;
     const suivi = enCourse && (this.enVersus ? enDirect : this.trace && this.suivi && this.temps < this.suivi.temps);
     if (el.barreFantome.hidden !== !suivi) el.barreFantome.hidden = !suivi;
-    if (suivi) el.barreFantome.style.left = (clamp01((this.enVersus ? this.versus.metresLui() : this.metresFantome(this.temps)) / (L * TOURS)) * 100).toFixed(2) + '%';
+    if (suivi) el.barreFantome.style.left = (clamp01((this.enVersus ? this.versus.metresLui() : this.metresFantome(this.temps)) / (L * this.tours)) * 100).toFixed(2) + '%';
     // L'écart est rafraîchi cinq fois par seconde : assez pour le suivre, pas assez pour qu'il clignote.
     if (this.horloge < this.ecartProchain) return;
     this.ecartProchain = this.horloge + 0.2;
@@ -1789,9 +2322,9 @@ class Partie {
     this.sons.etat({
       mode: !enJeu ? 'menu' : this.enPause || this.reprise > 0 ? 'pause' : course ? 'course' : this.etat === 'arrivee' ? 'arrivee' : 'decompte',
       chaine: m.chain, vitesse: m.vitesseMonde, air: course && m.airborne,
-      dernierTour: this.etat === 'course' && this.toursFaits >= TOURS - 1,
-      requin: course && q.actif && q.etat !== 'fuite' ? clamp01(1.15 - q.distance / REQUIN.avance) : 0,
-      galerie: enJeu && p.z < -27 && p.y < -3 && distGalerie(p.x, p.z) < 3,
+      dernierTour: this.etat === 'course' && (this.genre === 'course' ? this.toursFaits >= this.tours - 1 : this.genre === 'perles' && this.temps >= CHASSE.duree - 15),
+      requin: !course ? 0 : this.traqueur.actif ? clamp01(1.25 - this.traqueur.ecart / 24) : q.actif && q.etat !== 'fuite' ? clamp01(1.15 - q.distance / REQUIN.avance) : 0,
+      galerie: enJeu && dansSecret(p),
     }, dt);
     this.sons.maj();
   }

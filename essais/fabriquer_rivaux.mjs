@@ -1,16 +1,21 @@
 // Fabrique les courses des rivaux : le pilote automatique, bridé à l'allure de chacun, enregistré comme un fantôme.
-// Lancer : node essais/fabriquer_rivaux.mjs          → fait courir chaque rival et écrit modeles/rivaux.json
+// Lancer : node essais/fabriquer_rivaux.mjs          → fait courir chaque rival dans chaque mer et écrit les fichiers
 //          node essais/fabriquer_rivaux.mjs --essai  → même calcul, sans rien écrire
+// Le récif écrit modeles/rivaux.json (temps visés : ceux de js/rivaux.js). Les autres mers écrivent
+// modeles/rivaux-<mer>.json : mêmes rivaux, mêmes allures, et le temps visé garde le même rapport à la course naturelle
+// que sur le récif (Orage nage 6 % plus vite que le pilote parfait), arrondi à la demi-seconde.
 import { writeFileSync } from 'node:fs';
 import { Moteur, REGLAGES, clamp } from '../js/nage.js';
-import { Piste, MONDE } from '../js/recif.js';
+import { Piste, MONDE, choisirCircuit } from '../js/recif.js';
+import { circuitDe } from '../js/circuits.js';
+import { MERS } from '../js/mers.js';
 import { Pilote } from '../js/pilote.js';
 import { RIVAUX } from '../js/rivaux.js';
 
-const DT = 1 / 60, TOURS = 3;
+const DT = 1 / 60;
 
 /** Une course entière du pilote automatique, qui cesse de battre au-dessus de son allure (m/s). */
-export function courir(allure) {
+export function courir(allure, TOURS = 3) {
   // Sans battre, le rival plafonne à 82 % de son allure : c'est en battant qu'il l'atteint.
   const piste = new Piste(), m = new Moteur({ ...REGLAGES, thrust: Math.min(REGLAGES.thrust, REGLAGES.dragSwim * (allure * 0.82) ** 2) });
   m.monde = MONDE;
@@ -42,25 +47,33 @@ export function courir(allure) {
 }
 
 const ecrire = !process.argv.includes('--essai');
-const sortie = {};
 let rates = 0;
-for (const r of RIVAUX) {
-  const c = courir(r.allure);
-  // La course est rejouée un rien plus vite ou plus lentement pour tomber pile sur le temps visé : « pas » est la durée
-  // entre deux images (0,1 s à vitesse réelle). Au-delà de 12 %, le ralenti se verrait : on refuse.
-  const etire = r.vise / c.temps;
-  if (!c.finie || c.chocs > 0 || Math.abs(etire - 1) > 0.12) {
-    rates++;
-    console.log('RATÉ  ' + r.nom + ' : course ' + (c.finie ? 'en ' + c.temps.toFixed(2) + ' s' : 'non finie') + ', chocs ' + c.chocs + ', étirement ' + etire.toFixed(3));
-    continue;
+const rapports = {}; // sur le récif : temps visé / temps naturel, rival par rival
+for (const mer of MERS.filter((m) => m.pret)) {
+  const tours = choisirCircuit(circuitDe(mer.id)).tours, recif = mer.id === 'recif';
+  const sortie = {};
+  console.log('— ' + mer.nom + ' (' + tours + ' tours)');
+  for (const r of RIVAUX) {
+    const c = courir(r.allure, tours);
+    const vise = recif ? r.vise : Math.round(c.temps * rapports[r.id] * 2) / 2;
+    if (recif) rapports[r.id] = r.vise / c.temps;
+    // La course est rejouée un rien plus vite ou plus lentement pour tomber pile sur le temps visé : « pas » est la durée
+    // entre deux images (0,1 s à vitesse réelle). Au-delà de 12 %, le ralenti se verrait : on refuse.
+    const etire = vise / c.temps;
+    if (!c.finie || c.chocs > 0 || Math.abs(etire - 1) > 0.12) {
+      rates++;
+      console.log('RATÉ  ' + r.nom + ' : course ' + (c.finie ? 'en ' + c.temps.toFixed(2) + ' s' : 'non finie') + ', chocs ' + c.chocs + ', étirement ' + etire.toFixed(3));
+      continue;
+    }
+    const pas = +(vise / (c.images.length + 1)).toFixed(5);
+    console.log('ok    ' + r.nom.padEnd(6) + ' allure ' + String(r.allure).padEnd(5) + ' → ' + c.temps.toFixed(2) + ' s, rejouée en ' + vise + ' s (×' + etire.toFixed(3) + ', ' + c.images.length + ' images)');
+    sortie[r.id] = { temps: vise, pas, images: c.images };
   }
-  const pas = +(r.vise / (c.images.length + 1)).toFixed(5);
-  console.log('ok    ' + r.nom.padEnd(6) + ' allure ' + String(r.allure).padEnd(5) + ' → ' + c.temps.toFixed(2) + ' s, rejouée en ' + r.vise + ' s (×' + etire.toFixed(3) + ', ' + c.images.length + ' images)');
-  sortie[r.id] = { temps: r.vise, pas, images: c.images };
+  if (rates) continue;
+  if (ecrire) {
+    const texte = JSON.stringify(sortie), nom = recif ? 'rivaux.json' : 'rivaux-' + mer.id + '.json';
+    writeFileSync(new URL('../modeles/' + nom, import.meta.url), texte);
+    console.log('modeles/' + nom + ' écrit : ' + Math.round(texte.length / 1024) + ' Ko');
+  }
 }
 if (rates) process.exit(1);
-if (ecrire) {
-  const texte = JSON.stringify(sortie);
-  writeFileSync(new URL('../modeles/rivaux.json', import.meta.url), texte);
-  console.log('modeles/rivaux.json écrit : ' + Math.round(texte.length / 1024) + ' Ko');
-}
