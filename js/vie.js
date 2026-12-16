@@ -6,7 +6,8 @@
 // Le canal « anim » des modèles :
 //   récif (faune.json)   1 : mâchoire du requin ou lanterne du bateau ; 1 à 8,9 : pattes du crabe ; 9 et plus : ses pinces
 //   mers nouvelles       1 : mâchoire du bas ; négatif : le sommet éclaire de sa propre couleur (-1 un point de lumière,
-//                        plus bas une tache plus large) ; de -5 à -6 : la tige du leurre, qui éclaire et se balance
+//                        plus bas une tache plus large) ; de -5 à -6 : la tige du leurre, qui éclaire et se balance ;
+//                        0,3 : la pièce n'est pas de la matière du reste (voir « or », js/faune.js)
 import * as recif from './recif.js';
 import { hauteur, distance, distPiste } from './recif.js';
 import { clamp, clamp01, DEG } from './nage.js';
@@ -18,6 +19,7 @@ const circuit = () => (recif.circuit ? recif.circuit() : null);
 const dansBoucle = (x, z) => (recif.dansOvale ? recif.dansOvale(x, z) : null);
 const arches = () => recif.ARCHES || [];
 const colonnes = () => recif.COLONNES || [];
+const blocs = () => recif.BLOCS || [];
 
 const VS = (commun) => /* glsl */`
 attribute vec3 couleur; attribute float anim;
@@ -34,6 +36,11 @@ attribute vec4 iMeduse; // sa place, et sa taille
 attribute vec4 iDerive; // phase, ampleur de la dérive (m), cadence des pulsations (rad/s), teinte (0 ou 1)
 uniform vec3 uNao;
 uniform vec4 uMeduse;   // ampleur de la pulsation, hauteur de la cloche, balancement des filaments, montée à chaque pulsation (m)
+#endif
+#ifdef PUBLIC
+attribute vec4 iMeduse; // sa place sur le gradin, et sa taille
+attribute vec4 iDerive; // phase, cap au repos (rad), cadence (rad/s), teinte (0 ou 1)
+uniform vec3 uNao;
 #endif
 #ifdef AILES
 uniform vec4 uAiles;    // battement (m par mètre d'aile), demi-largeur du corps, retard le long de l'aile (rad/m), cadence (rad/s)
@@ -180,12 +187,27 @@ void main() {
       vFeu += iDerive.x * 13.0;
     #endif
   #else
+  #ifdef PUBLIC
+    // Le public des gradins : chacun se balance à sa place ; quand Nao arrive, il le suit des yeux, agite les bras et saute.
+    vec3 versNao = uNao - iMeduse.xyz;
+    float ferveur = 1.0 - smoothstep(10.0, 26.0, length(versNao)), temps = iDerive.x + uTemps * iDerive.z, tour = length(p.xz);
+    float bras = smoothstep(0.12, 0.40, tour) * (1.0 - smoothstep(0.16, 0.30, p.y));
+    p.y *= 1.0 + 0.05 * sin(temps);
+    p.y += bras * (0.04 + 0.04 * sin(temps * 0.8 + atan(p.x, p.z) * 2.0) + ferveur * 0.26 * (0.5 + 0.5 * sin(temps * 2.7 + atan(p.x, p.z) * 2.0)));
+    vec2 regard = normalize(mix(vec2(sin(iDerive.y), cos(iDerive.y)), normalize(versNao.xz + 0.001), ferveur * 0.92));
+    p.xz = vec2(p.x * regard.y + p.z * regard.x, p.z * regard.y - p.x * regard.x);
+    n.xz = vec2(n.x * regard.y + n.z * regard.x, n.z * regard.y - n.x * regard.x);
+    ws = iMeduse.xyz + p * iMeduse.w + vec3(0.0, ferveur * 0.34 * abs(sin(temps * 1.9)), 0.0);
+    nw = n;
+    vCol = mix(couleur, couleur.brg, iDerive.w);
+  #else
     mat4 M = modelMatrix;
     #ifdef USE_INSTANCING
       M = modelMatrix * instanceMatrix;
     #endif
     ws = (M * vec4(p, 1.0)).xyz;
     nw = mat3(M) * n;
+  #endif
   #endif
   #endif
   vPos = ws; vNor = nw;
@@ -200,6 +222,9 @@ varying float vFeu;
 #endif
 #ifdef MACHOIRE
 uniform vec2 uEfface;  // m : entre ces deux distances de la caméra, la créature se défait en trame ; elle ne bouche jamais la vue
+#endif
+#ifdef OR
+uniform vec2 uOr;      // part de métal : partout, puis là où « anim » vaut 0,3
 #endif
 #ifdef APPOINT
 uniform vec3 uAppoint; // la lumière d'appoint de la nuit (js/rendu.js) : la créature reste lisible dans le noir
@@ -219,6 +244,16 @@ void main() {
   // Peau mouillée, coque vernie : un reflet du côté de la lumière.
   vec3 L = vPos.y < 0.0 ? normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8)) : normalize(uSoleilDir);
   c += uSoleilCouleur * pow(sat(dot(n, normalize(L + V))), 42.0) * uBrillance;
+  #ifdef OR
+    // L'or et le bronze : ils renvoient l'eau, le ciel et le soleil, teintés de leur couleur (le même métal que celui du décor, js/rendu.js).
+    float metal = mix(uOr.x, uOr.y, step(0.15, vAnim) * step(vAnim, 0.45));
+    if (metal > 0.01) {
+      vec3 rf = reflect(-V, n), Lm = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8));
+      float haut = smoothstep(-0.35, 0.75, rf.y), air = step(0.0, vPos.y);
+      vec3 miroir = mix(mix(uEauProfonde, mix(uEauClaire, vec3(1.0), 0.35), haut) * 1.5, mix(vec3(0.10, 0.05, 0.02), vec3(0.50, 0.40, 0.28), haut), air);
+      c = mix(c, c * mix(0.50, 0.30, air) + albedo * (miroir + uSoleilCouleur * (pow(sat(dot(n, normalize(Lm + V))), 24.0) * mix(2.6, 1.6, air) + pow(sat(dot(rf, Lm)), 3.0) * mix(0.8, 0.35, air))), metal);
+    }
+  #endif
   #ifdef APPOINT
     c += albedo * uAppoint;
   #endif
@@ -241,7 +276,7 @@ function suite(graine) {
   return () => ((s = (s * 16807) % 2147483647) / 2147483647);
 }
 
-const BRANCHES = ['BANC', 'CRABE', 'ONDULE', 'MACHOIRE', 'LAMPE', 'MEDUSE', 'TOURNE', 'AILES', 'POSE', 'LEURRE', 'FEUX', 'APPOINT'];
+const BRANCHES = ['BANC', 'CRABE', 'ONDULE', 'MACHOIRE', 'LAMPE', 'MEDUSE', 'TOURNE', 'PUBLIC', 'AILES', 'POSE', 'LEURRE', 'FEUX', 'OR', 'APPOINT'];
 const TOUR = Math.PI * 2;
 const HOULE = [0.09, 1.6, 3.2, -0.02]; // la houle des bateaux du récif : montée (m), tangage (°), roulis (°), assiette (m)
 const BALLANT = 0.15;                  // m : ce que la houle ajoute à l'emprise d'un objet qui flotte
@@ -262,11 +297,12 @@ export class Vie {
 
   /** Remet à zéro ce que Vie sait de la mer en cours, sans toucher à la scène. */
   oublier() {
-    this.bancs = [];      // tout ce qui a deux versions, complète de près et allégée au loin : bancs, essaims de méduses
+    this.bancs = [];      // tout ce qui a deux versions, complète de près et allégée au loin : bancs, essaims de méduses, public, vols de mouettes
     this.crabes = []; this.crabesMesh = null; this.crabesAnim = null; this.trianglesCrabe = 0; this.crabesVus = 0;
     this.poses = []; this.posesMesh = null; this.trianglesPose = 0; this.posesVues = 0;
     this.bateaux = [];    // tout ce qui flotte : bateaux, barques, plaques de banquise, icebergs
     this.large = null; this.baleine = null; this.matBaleine = null;
+    this.statue = null;
     this.creature = null; this.requin = null; this.matRequin = null; this.nageRequin = 0;
     this.pret = false;
     this.triangles = 0;
@@ -298,6 +334,7 @@ export class Vie {
     };
     // Les réglages des bêtes des mers nouvelles ne s'ajoutent que là où ils servent : les matières du récif restent telles quelles.
     if (o.feux) uniforms.uFeu = { value: new THREE.Vector2(o.feux[0], o.feux[1] || 0) };
+    if (o.or) uniforms.uOr = { value: new THREE.Vector2(o.or[0], o.or[1]) };
     if (o.ailes) uniforms.uAiles = { value: new THREE.Vector4(o.ailes[0], o.ailes[1], o.ailes[2], o.ailes[3]) };
     if (o.meduse) uniforms.uMeduse = { value: new THREE.Vector4(o.meduse[0], o.meduse[1], o.meduse[2], o.meduse[3]) };
     if (o.pose) uniforms.uPose = { value: new THREE.Vector3(o.pose[0], o.pose[1], o.pose[2]) };
@@ -375,6 +412,9 @@ export class Vie {
     if (fond && fond.genre === 'crabes') this.construireCrabes(f, fond);
     else if (fond && fond.genre === 'essaims') this.construireEssaims(f, fond);
     else if (fond && fond.genre === 'poses') this.construirePoses(f, fond);
+    if (plan.public) this.construirePublic(f, plan.public);
+    if (plan.vols) this.construireVols(f, plan.vols);
+    if (plan.statue) this.construireStatue(f, plan.statue);
     // Le tour de la grande bête se trace avant de semer ce qui flotte : rien ne doit dériver sur sa route.
     const route = plan.large && f[plan.large.modele] ? (plan.large.tour.ax !== undefined ? plan.large.tour : this.tourDuLarge(plan.large.tour)) : null;
     if (plan.surface) this.construireSurface(f, plan.surface, route);
@@ -513,7 +553,7 @@ export class Vie {
       const lieux = [], vies = [];
       for (let essai = 0; essai < M.parEssaim * 6 && lieux.length < M.parEssaim * 4; essai++) {
         const a = rnd() * TOUR, r = Math.sqrt(rnd()) * M.etale, y = cy + (rnd() - 0.5) * M.etage;
-        const taille = M.taille[0] + rnd() * M.taille[1], phase = rnd() * TOUR, derive = M.derive[0] + rnd() * M.derive[1], cadence = M.cadence[0] + rnd() * M.cadence[1], teinte = rnd() < 0.5 ? 0 : 1;
+        const taille = M.taille[0] + rnd() * M.taille[1], phase = rnd() * TOUR, derive = M.derive[0] + rnd() * M.derive[1], cadence = M.cadence[0] + rnd() * M.cadence[1], teinte = rnd() < 0.5 || M.uneRobe ? 0 : 1;
         const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
         // En pleine eau : ni la cloche hors de l'eau, ni les filaments dans le sable, ni rien de solide à portée de sa dérive.
         if (y + haut * taille > M.plafond || distance(x, y - bas * taille, z) < M.garde || distance(x, y + haut * taille, z) < M.garde * 0.5) continue;
@@ -567,6 +607,90 @@ export class Vie {
     this.ajouter(this.posesMesh);
     this.posesVoir = P.voir ?? 70;
     this.trianglesPose = modele.indices.length / 3;
+  }
+
+  /** Le public des gradins d'une cité : des bêtes assises sur les marches, tournées vers la piste. On relit les gradins du circuit
+      (blocs « gradin », js/circuits.js) : chaque marche offre sa largeur libre, du côté du chenal. */
+  construirePublic(f, P) {
+    const THREE = this.THREE, rnd = suite(P.graine), modele = f[P.modele], leger = f[P.modele + '_loin'] || modele;
+    if (!modele) { console.warn('faune : modèle « ' + P.modele + ' » introuvable'); return; }
+    const places = [];
+    for (const b of blocs()) {
+      if (b.genre !== 'gradin' || b.sommet > P.plafond) continue;
+      const vers = distPiste(b.x + b.wx, b.z + b.wz) < distPiste(b.x - b.wx, b.z - b.wz) ? 1 : -1; // de quel côté est la piste
+      for (let s = -b.long + P.pas; s < b.long - P.pas * 0.5; s += P.pas) {
+        const u = s + (rnd() - 0.5) * P.pas * 0.5, w = vers * (b.prof - P.marche * (0.42 + 0.16 * rnd()));
+        const x = b.x + b.ux * u + b.wx * w, z = b.z + b.uz * u + b.wz * w, sort = rnd();
+        if (distance(x, b.sommet + 0.45, z) < 0.40) continue; // un pilier, une colonne : pas de place
+        places.push({ x, y: b.sommet, z, cap: Math.atan2(b.wx * vers, b.wz * vers), tribune: vers * (b.wx + b.wz) > 0 ? 1 : 0, part: (s + b.long) / (2 * b.long), sort });
+      }
+    }
+    places.sort((a, b) => a.sort - b.sort);
+    const mat = this.matiere({ public: true, ...P.matiere }), V = P.voir || {}, groupes = new Map();
+    for (const q of places.slice(0, P.nombre)) {
+      const cle = q.tribune + ' ' + Math.min(P.morceaux - 1, Math.floor(q.part * P.morceaux));
+      if (!groupes.has(cle)) groupes.set(cle, []);
+      groupes.get(cle).push(q);
+    }
+    for (const g of groupes.values()) {
+      const lieux = [], vies = [], c = new THREE.Vector3(0, 0, 0);
+      for (const q of g) {
+        lieux.push(q.x, q.y, q.z, P.taille[0] + rnd() * P.taille[1]);
+        vies.push(rnd() * TOUR, q.cap + (rnd() - 0.5) * 0.9, P.cadence[0] + rnd() * P.cadence[1], rnd() < 0.5 ? 0 : 1);
+        c.x += q.x / g.length; c.y += q.y / g.length; c.z += q.z / g.length;
+      }
+      const aLieu = new THREE.InstancedBufferAttribute(new Float32Array(lieux), 4), aVie = new THREE.InstancedBufferAttribute(new Float32Array(vies), 4);
+      const sphere = new THREE.Sphere(c, Math.max(...g.map((q) => Math.hypot(q.x - c.x, q.y - c.y, q.z - c.z))) + 1.4);
+      const maille = (mod) => {
+        const m = this.geometrie(mod, true);
+        m.setAttribute('iMeduse', aLieu); m.setAttribute('iDerive', aVie);
+        m.instanceCount = g.length;
+        m.boundingSphere = sphere;
+        return this.ajouter(new THREE.Mesh(m, mat));
+      };
+      this.bancs.push({ pres: maille(modele), loin: maille(leger), centre: sphere.center, voirPres: V.pres ?? 12, voirLoin: V.loin ?? 44, voirDehors: V.dehors ?? 26,
+        genre: 'public', modele: P.modele, nombre: g.length, places: g, triangles: modele.indices.length / 3, trianglesLoin: leger.indices.length / 3 });
+      this.triangles += modele.indices.length / 3 * g.length;
+    }
+  }
+
+  /** Des oiseaux qui tournent au-dessus de l'eau, par petits vols, autour d'une tour du circuit. */
+  construireVols(f, V) {
+    const THREE = this.THREE, rnd = suite(V.graine), modele = f[V.modele], leger = f[V.modele + '_loin'] || modele;
+    if (!modele) { console.warn('faune : modèle « ' + V.modele + ' » introuvable'); return; }
+    const mat = this.matiere({ banc: true, ailes: V.ailes, ...V.matiere });
+    for (const [genre, rayon, haut, tours] of V.autour) {
+      const tour = genre < 0 ? { x: 0, z: 0 } : colonnes().find((c) => c.genre === genre);
+      if (!tour) continue;
+      const sens = rnd() < 0.5 ? 1 : -1, depart = rnd() * TOUR, n = V.parVol, banc = new Float32Array(n * 4), nage = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        banc.set([tour.x, haut, tour.z, rayon + (rnd() - 0.5) * V.serre], i * 4);
+        nage.set([depart + (i - n / 2) * 2.6 / rayon + (rnd() - 0.5) * 1.6 / rayon, sens * tours, (rnd() - 0.5) * V.etage, V.taille[0] + rnd() * V.taille[1]], i * 4); // ils volent ensemble : la même allure pour tous
+      }
+      const aBanc = new THREE.InstancedBufferAttribute(banc, 4), aNage = new THREE.InstancedBufferAttribute(nage, 4);
+      const sphere = new THREE.Sphere(new THREE.Vector3(tour.x, haut, tour.z), rayon + V.serre + 4);
+      const maille = (mod) => {
+        const g = this.geometrie(mod, true);
+        g.setAttribute('iBanc', aBanc); g.setAttribute('iNage', aNage);
+        g.instanceCount = n;
+        g.boundingSphere = sphere;
+        return this.ajouter(new THREE.Mesh(g, mat));
+      };
+      this.bancs.push({ pres: maille(modele), loin: maille(leger), centre: sphere.center, voirPres: rayon + 14, voirLoin: 0, voirDehors: V.dehors ?? 170,
+        genre: 'vol', modele: V.modele, nombre: n, triangles: modele.indices.length / 3, trianglesLoin: leger.indices.length / 3 });
+      this.triangles += modele.indices.length / 3 * n;
+    }
+  }
+
+  /** Une statue, debout sur la colonne qui lui sert de socle (son « genre » dans js/circuits.js). Elle ne bouge pas. */
+  construireStatue(f, S) {
+    const THREE = this.THREE, modele = f[S.modele], socle = colonnes().find((c) => c.genre === S.socle);
+    if (!modele || !socle) { console.warn('faune : pas de statue « ' + S.modele + ' »'); return; }
+    const m = new THREE.Mesh(this.geometrie(modele), this.matiere(S.matiere));
+    m.matrixAutoUpdate = false;
+    this.poser(m, socle.x, socle.sommet, socle.z, S.cap, 0, 0, S.taille || 1);
+    this.statue = this.ajouter(m);
+    this.triangles += modele.indices.length / 3;
   }
 
   // ------------------------------------------------------------------ ce qui flotte
@@ -655,6 +779,11 @@ export class Vie {
       }
     }
     for (const c of colonnes()) if (c.sommet > -0.5 && Math.hypot(x - c.x, z - c.z) < r + c.rayon + 0.6) return true;
+    for (const b of blocs()) {
+      if (b.sommet < -0.6 || b.bas > 2.5) continue; // noyé, ou bien au-dessus
+      const dx = x - b.x, dz = z - b.z;
+      if (Math.hypot(Math.max(0, Math.abs(dx * b.ux + dz * b.uz) - b.long), Math.max(0, Math.abs(dx * b.wx + dz * b.wz) - b.prof)) < r + 0.5) return true;
+    }
     return false;
   }
 

@@ -22,6 +22,11 @@
 //                          « tourne » : des bêtes qui ont un nez (hippocampes) regardent chacune de leur côté
 //                poses     des bêtes couchées sur le relief, hors de l'eau (phoques sur la banquise). « pose » : levée de la tête (m),
 //                          respiration (part de la hauteur), battement des nageoires de derrière (m)
+//   public     (cité) des bêtes assises sur les gradins du circuit, tournées vers la piste : nombre, pas entre deux places (m), largeur
+//              d'une marche (m), plafond (pas plus haut que cette profondeur), morceaux par tribune (chacun passe de près à loin d'un bloc)
+//   vols       (cité) des oiseaux qui tournent au-dessus de l'eau. « autour » : [genre de la colonne au centre (-1 : le milieu de la mer),
+//              rayon (m), hauteur (m), allure (rad/s)] ; serre : largeur du vol, etage : sa hauteur
+//   statue     (cité) un modèle debout sur une colonne du circuit : « socle », le genre de cette colonne ; cap, où elle regarde
 //   surface    ce qui flotte. Soit « places » : [abscisse le long du tour (m), écart de côté (m), biais du cap (°)], tel que le récif
 //              l'a toujours écrit ; soit une règle de semis, et vie.js cherche les places lui-même :
 //                nombre, cote [écart mini, écart maxi à la ligne idéale], ou « dedans » / « dehors » (de la boucle), rayon (emprise, m),
@@ -32,6 +37,8 @@
 //   creature   la bête des rencontres (js/predateur.js dit où elle est ; ici, seulement comment elle bouge) : ondulation
 //              [ampleur, ondes par mètre, 0 de côté / 1 de haut en bas], ouverture de la gueule (rad), battement [au repos, par m/s],
 //              leurre [balancement (m), cadence (rad/s)], appoint : elle reçoit la lumière d'appoint de la nuit, pour rester lisible.
+//   or         (dans une « matiere ») [part de métal partout, part de métal là où le modèle est peint « anim = 0,3 »] : [1, 0], une bête
+//              de bronze dont certaines pièces n'en sont pas ; [0, 1], une bête vivante qui porte de l'or.
 
 export const FAUNE = {
   // ---------------------------------------------------------------- Récif du Couchant
@@ -189,6 +196,58 @@ export const FAUNE = {
       modele: 'murene', ondule: [0.85, 1.75, 0], ouverture: 0.66, battement: [3.4, 0.8],
       lueur: [2.0, 0.12],
       matiere: { longueur: 4.8, caust: 0.45, rim: 0.35, brillance: 0.6 },
+    },
+  },
+
+  // ---------------------------------------------------------------- Cité Engloutie
+  // Les bêtes des fresques sont sorties des murs : poissons à bandes jaunes et noires, nuages d'anthias roses, argonautes en spirale.
+  // Des poulpes remplissent les gradins et suivent la course des yeux ; des mouettes tournent autour du Phare ; trois nefs d'offrandes
+  // sont au mouillage ; au large nage une tortue qui porte un temple. Et le Gardien, un poisson de bronze, une forge dans le ventre.
+  cite: {
+    fichier: './modeles/faune-cite.json',
+    bancs: {
+      graine: 47, nombre: 12, parBanc: 8, especes: [
+        'idole',
+        { modele: 'anthias', parBanc: 18, monte: [0.2, 3.2], rayon: [1.2, 2.0], vitesse: [0.50, 0.30], etage: 1.6, taille: [1.25, 0.55], matiere: { caust: 0.55, rim: 0.5, brillance: 0.5 } },
+      ],
+      ecart: 9, monte: [0.2, 2.8], profondeur: [-10.5, -1.8], garde: 1.5,
+      rayon: [1.6, 2.2], vitesse: [0.30, 0.18], etage: 1.6, taille: [1.15, 0.65],
+      matiere: { caust: 0.45, rim: 0.5, brillance: 0.35 },
+    },
+    fond: {
+      genre: 'essaims', modele: 'argonaute', graine: 53, nombre: 8, parEssaim: 4, tourne: true, uneRobe: true,
+      cote: [2.4, 3.2], monte: [-2.2, 4.6], plafond: -1.7, garde: 1.0,
+      etale: 2.2, etage: 2.0, derive: [0.15, 0.30], cadence: [1.3, 0.7], taille: [1.1, 0.7],
+      meduse: [0, 0.22, 0.10, 0.12],
+      matiere: { caust: 0.4, rim: 0.6, brillance: 0.6 },
+    },
+    public: {
+      modele: 'poulpe', graine: 67, nombre: 90, pas: 1.25, marche: 1.7, plafond: -2.0, morceaux: 4, taille: [1.45, 0.75], cadence: [1.5, 1.1],
+      matiere: { caust: 0.5, rim: 0.6, brillance: 0.6 },
+    },
+    vols: {
+      modele: 'goeland', graine: 73, parVol: 5, serre: 5, etage: 3, taille: [2.0, 0.6], ailes: [0.42, 0.06, 1.6, 5.2],
+      autour: [[1, 19, 15, 0.30], [1, 27, 9.5, 0.21], [-1, 22, 8.5, 0.26]],
+      matiere: { caust: 0, rim: 0.4, brillance: 0.15 },
+    },
+    statue: { modele: 'colosse', socle: 2, cap: 180, matiere: { caust: 0.35, rim: 0.4, brillance: 0.4, or: [1, 0] } },
+    surface: [
+      // Les nefs restent parallèles au chenal : leur flanc est à 4 m au moins de la ligne.
+      { modele: 'nef', graine: 121, nombre: 3, cote: [5.9, 5], rayon: 4.2, ligne: 1.6, eau: -1.5, biais: 10, entreEux: 24,
+        houle: [0.06, 1.5, 2.8, 0.04], matiere: { caust: 0.4, rim: 0.3, brillance: 0.5, or: [0, 1] } },
+      { modele: 'mouette', graine: 122, nombre: 11, cote: [4.4, 8], rayon: 0.6, ligne: 3.0, eau: -0.8, biais: 180, entreEux: 0.8, taille: [1.5, 0.5],
+        houle: [0.05, 2.4, 4.0, 0], matiere: { caust: 0.2, rim: 0.4, brillance: 0.2 } },
+    ],
+    large: {
+      modele: 'tortue', tour: { marge: 30, eau: -8 }, vitesse: 0.022, depart: 0.9,
+      periode: 18, part: 0.55, repos: -2.4, monte: 2.5, pente: 7, nage: 0, garde: 1.5,
+      ailes: [0.30, 2.5, 0.42, 1.15],
+      matiere: { caust: 0.35, rim: 0.5, brillance: 0.5, or: [0, 1] },
+    },
+    creature: {
+      modele: 'gardien', ondule: [0.16, 1.7, 0], ouverture: 0.62, battement: [3.0, 0.7],
+      lueur: [2.6, 0.22],
+      matiere: { longueur: 3.7, caust: 0.4, rim: 0.7, brillance: 0.5, or: [1, 0] },
     },
   },
 };

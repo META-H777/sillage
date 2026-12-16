@@ -49,6 +49,8 @@ export const ROBES = [
     dos: [0.82, 0.94, 1.0], dosFonce: [0.46, 0.70, 0.96], ventre: [1.0, 1.0, 1.0], flamme: [0.70, 0.96, 1.0], iris: [0.36, 0.80, 1.0], irisFonce: [0.08, 0.30, 0.62], lueur: 0.35, motif: 4, brillance: 0.8 },
   { id: 'feuillage', nom: 'Feuillage', prix: 0, palmares: 6, mer: 'emeraude', rarete: 'epique', texte: 'Des écailles posées comme des feuilles, pour qui gagne 6 médailles dans la Forêt d\'Émeraude.',
     dos: [0.13, 0.66, 0.36], dosFonce: [0.02, 0.30, 0.22], ventre: [1.0, 0.96, 0.76], flamme: [1.0, 0.84, 0.24], iris: [1.0, 0.70, 0.16], irisFonce: [0.52, 0.24, 0.03], lueur: 0.35, motif: 4, brillance: 0.5 },
+  { id: 'colosse', nom: 'Colosse', prix: 0, palmares: 6, mer: 'cite', rarete: 'epique', texte: 'Bronze et vert-de-gris, comme une statue tirée de l\'eau, pour qui gagne 6 médailles dans la Cité Engloutie.',
+    dos: [0.84, 0.46, 0.16], dosFonce: [0.20, 0.58, 0.50], ventre: [1.0, 0.86, 0.58], flamme: [0.44, 0.94, 0.80], iris: [0.16, 0.42, 1.0], irisFonce: [0.03, 0.10, 0.46], lueur: 0.1, motif: 3, brillance: 1 },
   { id: 'nebuleuse', nom: 'Nébuleuse', prix: 1800, rarete: 'legendaire', texte: 'Un morceau de ciel de nuit, étoiles comprises.',
     dos: [0.16, 0.10, 0.46], dosFonce: [0.62, 0.14, 0.62], ventre: [0.30, 0.22, 0.62], flamme: [0.74, 0.90, 1.0], iris: [0.80, 0.70, 1.0], irisFonce: [0.26, 0.12, 0.56], lueur: 1.0, motif: 6, brillance: 0.3 },
   { id: 'odyssee', nom: 'Odyssée', prix: 0, palmares: 24, rarete: 'legendaire', texte: 'La robe des grands voyageurs : 24 médailles, toutes mers confondues.',

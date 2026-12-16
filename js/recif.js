@@ -224,7 +224,24 @@ const ARCHES_RECIF = [
 export const ARCHES = [];
 /** Les colonnes du circuit en cours : des fûts droits plantés dans le chenal (x, z, rayon, sommet), à contourner. */
 export const COLONNES = [];
+/** Les blocs du circuit en cours : murs, gradins, maisons. Une boîte droite, tournée à plat : centre (x, z), demi-longueur « long »
+    le long de (ux, uz), demi-profondeur « prof » le long de (wx, wz), du pied « bas » au « sommet ». */
+export const BLOCS = [];
+/** Les poutres du circuit en cours : des colonnes penchées ou couchées, d'un bout (a) à l'autre (b), de rayon « rayon ». */
+export const POUTRES = [];
 const A0 = -0.35;
+
+function distBloc(b, x, y, z) {
+  const dx = x - b.x, dz = z - b.z;
+  const u = Math.abs(dx * b.ux + dz * b.uz) - b.long, w = Math.abs(dx * b.wx + dz * b.wz) - b.prof, v = Math.max(b.bas - y, y - b.sommet);
+  return Math.min(Math.max(u, v, w), 0) + Math.hypot(Math.max(u, 0), Math.max(v, 0), Math.max(w, 0));
+}
+
+function distPoutre(p, x, y, z) {
+  const a = p.a, ux = p.b.x - a.x, uy = p.b.y - a.y, uz = p.b.z - a.z, dx = x - a.x, dy = y - a.y, dz = z - a.z;
+  const t = clamp01((dx * ux + dy * uy + dz * uz) / Math.max(1e-6, ux * ux + uy * uy + uz * uz));
+  return Math.hypot(dx - ux * t, dy - uy * t, dz - uz * t) - p.rayon;
+}
 
 function distArche(a, x, y, z) {
   const u = (x - a.x) * a.ux + (z - a.z) * a.uz;   // le long de la portée
@@ -238,7 +255,7 @@ function distArche(a, x, y, z) {
 }
 
 // ------------------------------------------------------------------ monde solide
-/** Distance signée au décor solide (fond + arches). */
+/** Distance signée au décor solide (fond, arches, colonnes, blocs, poutres). */
 export function distance(x, y, z) {
   const e = PAS;
   const h = hauteur(x, z);
@@ -257,6 +274,18 @@ export function distance(x, y, z) {
     const dr = Math.hypot(dx, dz) - c.rayon, dy = y - c.sommet;
     const dc = Math.min(Math.max(dr, dy), 0) + Math.hypot(Math.max(dr, 0), Math.max(dy, 0));
     if (dc < d) d = dc;
+  }
+  for (let i = 0; i < BLOCS.length; i++) {
+    const b = BLOCS[i];
+    if (Math.abs(x - b.x) > b.boite + 4 || Math.abs(z - b.z) > b.boite + 4) continue;
+    const db = distBloc(b, x, y, z);
+    if (db < d) d = db;
+  }
+  for (let i = 0; i < POUTRES.length; i++) {
+    const p = POUTRES[i];
+    if (Math.abs(x - p.x) > p.boite + 4 || Math.abs(z - p.z) > p.boite + 4) continue;
+    const dp = distPoutre(p, x, y, z);
+    if (dp < d) d = dp;
   }
   return d;
 }
@@ -457,9 +486,10 @@ export function perles(piste) {
 
 /** Le collier de la Chasse aux perles : un ruban de perles qui serpente doucement de part et d'autre de la ligne idéale,
     monte et descend, et remonte crever la surface de loin en loin : on respire en cueillant la perle du sommet.
-    Aucune ne touche le décor. */
-export const COLLIER = { pas: 8, large: 2.4, onde: 0.46, haut: 0.9, houle: 0.31, arc: 14, sommet: 0.5, pente: 1.2 };
-export function perlesChasse(piste, R = COLLIER) {
+    Aucune ne touche le décor. Un circuit peut en changer les réglages (« collier », js/circuits.js) : « ecart », la distance à laquelle
+    le ruban se tient des parois ; « passage », l'eau libre exigée d'une perle à la suivante dans une remontée (0 : on ne regarde pas). */
+export const COLLIER = { pas: 8, large: 2.4, onde: 0.46, haut: 0.9, houle: 0.31, arc: 14, sommet: 0.5, pente: 1.2, ecart: 2.0, passage: 0 };
+export function perlesChasse(piste, R = { ...COLLIER, ...DEF.collier }) {
   const n = Math.round(piste.longueur / R.pas), liste = [], milieu = Math.floor(R.arc / 2);
   const sur = (k) => { const s = (k + 0.5) * piste.longueur / n; return { s, c: piste.pointA(s), tg: piste.tangenteA(s) }; };
   // La remontée : un toit en pente douce (« pente » mètres par perle) dont le sommet sort de l'eau.
@@ -472,7 +502,7 @@ export function perlesChasse(piste, R = COLLIER) {
     if (monte) { y = toit(d); lat *= Math.abs(d) <= 1 ? 0.25 : 0.6; }
     const poser = () => ({ x: c.x + tg.z / l * lat, y, z: c.z - tg.x / l * lat });
     let p = poser();
-    for (let e = 0; e < 8 && !monte && distance(p.x, p.y, p.z) < 2.0; e++) { lat *= 0.6; y = lerp(y, c.y, 0.5); p = poser(); }
+    for (let e = 0; e < 8 && !monte && distance(p.x, p.y, p.z) < R.ecart; e++) { lat *= 0.6; y = lerp(y, c.y, 0.5); p = poser(); }
     return { nom: 'collier ' + (k + 1), p, t: { x: tg.x / l, y: 0, z: tg.z / l }, rayon: RAYON_PERLE, s, galerie: false, saut: sommet, monte };
   };
   // Une remontée n'a lieu que là où la voie est libre jusqu'en haut, pour toutes ses perles : ni voûte, ni arche, ni pilier,
@@ -482,6 +512,14 @@ export function perlesChasse(piste, R = COLLIER) {
       const q = perle(k, true), fond = sur(k).c.y;
       if (!q.monte) continue;
       if (fond < -9 || distance(q.p.x, q.p.y, q.p.z) < 2.1 || (q.saut && distance(q.p.x, 1.6, q.p.z) < 2.1)) return false;
+    }
+    // Une colonne couchée entre deux perles : on ne plonge pas dessus, la remontée se fait ailleurs.
+    if (R.passage) {
+      for (let k = Math.max(0, g * R.arc - 1), a = perle(k, false).p; k < Math.min(n, (g + 1) * R.arc + 1); k++) {
+        const b = perle(k, Math.floor(k / R.arc) === g).p;
+        for (let i = 1; i <= 12; i++) if (distance(lerp(a.x, b.x, i / 12), lerp(a.y, b.y, i / 12), lerp(a.z, b.z, i / 12)) < R.passage) return false;
+        a = b;
+      }
     }
     return g * R.arc + milieu < n;
   };
@@ -504,8 +542,16 @@ export function perlesChasse(piste, R = COLLIER) {
 //   crete     hauteur de la crête (au-dessus de 0 elle sort de l'eau), creteVar son irrégularité
 //   lagune    profondeur de l'intérieur de la boucle, loin du chenal (rien : l'intérieur reste une île)
 //   large     profondeur du large, à l'extérieur
+//   collier   réglages du collier de la Chasse aux perles propres à ce circuit (voir COLLIER)
+//   calme     part du relief accidenté qui reste sur le fond (1 : un fond de sable ; 0,2 : une chaussée)
+//   terrasses hauteur d'une marche (m) : les parois montent par paliers, comme des quais. Sans lui, elles restent en pente.
+//   esplanades  [{ x, z, long, prof, y }] : des rectangles (demi-longueur en x, demi-profondeur en z) où le fond est creusé jusqu'à y :
+//             une place devant un monument. Sans elles, rien ne change.
 //   arches    { u, lat, y, portee, tube, haut } : u est la part du tour (0 à 1), lat l'écart de côté (positif vers l'extérieur)
-//   colonnes  { u, lat, rayon, sommet }
+//   colonnes  { u, lat, rayon, sommet } ou { x, z, rayon, sommet }
+//   blocs     { u, lat, long, prof, bas, sommet } ou { x, z, cap, … } : une boîte, « long » et « prof » sont ses demi-côtés.
+//             Placée par (u, lat), sa longueur suit le tour ; par (x, z), elle va d'ouest en est, tournée de « cap » degrés
+//   poutres   { a: [x, y, z], b: [x, y, z], rayon } : une colonne couchée ou penchée
 //   veines    { nom, u, long, lat: [...], y: [...], force } : un ruban de « long » mètres à partir de u
 //   perles    { nom, u, lat, y } ou { nom, veine: [numéro, part] }
 // Le tour se parcourt dans le même sens que le récif (départ à l'ouest, cap au nord).
@@ -543,7 +589,7 @@ function compiler(def) {
   const c = {
     def, points, Q, marge,
     boite: { x0: x0 - marge, x1: x1 + marge, z0: z0 - marge, z1: z1 + marge },
-    plat: def.plat ?? 5, mur, crete: def.crete ?? 1.1, creteVar: def.creteVar ?? 0.8, rugosite: def.rugosite ?? 1,
+    plat: def.plat ?? 5, mur, crete: def.crete ?? 1.1, creteVar: def.creteVar ?? 0.8, rugosite: def.rugosite ?? 1, calme: def.calme ?? 1, terrasses: def.terrasses || 0, esplanades: def.esplanades || [],
     lagune: def.lagune, large: def.large ?? -15,
     graine: GRAINE.map((v, i) => v + g * (7.31 + i * 3.17)),
     veines(piste) {
@@ -592,13 +638,22 @@ function reliefTrace(x, z) {
   const n1 = bruit(x * 0.07 + g[0], z * 0.07 + g[1]) - 0.5;
   const n2 = bruit(x * 0.23 + g[2], z * 0.23 + g[3]) - 0.5;
   const n3 = bruit(x * 0.61 + g[4], z * 0.61 + g[5]) - 0.5;
-  const fond = fondIci + n1 * 1.6 + n2 * 0.5;
+  const fond = T.calme === 1 ? fondIci + n1 * 1.6 + n2 * 0.5 : fondIci + (n1 * 1.6 + n2 * 0.5) * T.calme;
   const crete = T.crete + n1 * T.creteVar + n2 * 0.5;
   const bord = T.mur * ouv, mur = smoothstep(T.plat * ouv, bord, d);
   let h = fond + (crete - fond) * mur + n3 * (0.35 + 1.9 * mur * (1 - mur) * 2) * T.rugosite;
+  if (T.terrasses && mur > 0) {
+    // Des quais : la pente devient un escalier de géant, dont le premier palier est la crête. Elle s'efface au pied, où commence la chaussée.
+    const q = (crete - h) / T.terrasses, k = Math.floor(q), quai = crete - T.terrasses * (k + smoothstep(0.30, 0.82, q - k));
+    h = Math.max(h + (quai - h) * smoothstep(0, 0.12, mur), fond - 0.3);
+  }
   if (dedansTrace(x, z)) {
     if (T.lagune !== undefined && d > bord + 4) h = lerp(h, T.lagune + n2 * 0.8, smoothstep(bord + 4, bord + 12, d));
   } else if (d > bord + 3) h = lerp(h, T.large + n1 * 2, smoothstep(bord + 3, bord + 17, d));
+  for (const e of T.esplanades) {
+    const hors = Math.hypot(Math.max(0, Math.abs(x - e.x) - e.long), Math.max(0, Math.abs(z - e.z) - e.prof));
+    if (hors < 7) h = Math.min(h, e.y + n2 * 0.25 + hors * 2.4);
+  }
   return h;
 }
 
@@ -622,7 +677,7 @@ export function choisirCircuit(def = null) {
   DEF = def && def.trace ? def : RECIF;
   T = DEF === RECIF ? null : compiler(DEF);
   _veines = null; pisteCommune = null;
-  GALERIE.length = 0; ARCHES.length = 0; COLONNES.length = 0;
+  GALERIE.length = 0; ARCHES.length = 0; COLONNES.length = 0; BLOCS.length = 0; POUTRES.length = 0;
   COURANT.actif = !T;
   if (!T) {
     GALERIE.push(...GALERIE_RECIF);
@@ -646,8 +701,17 @@ export function choisirCircuit(def = null) {
       ARCHES.push({ nom: a.nom || 'Arche ' + (i + 1), x: r.x, y: a.y, z: r.z, ux: r.tz, uz: -r.tx, wx: r.tx, wz: r.tz, portee: a.portee, tube: a.tube, graine: a.graine ?? i + 1, haut: a.haut || [0.5, 0.5, 0.6] });
     });
     (DEF.colonnes || []).forEach((c, i) => {
-      const r = repere(c.u, c.lat);
+      const r = c.x === undefined ? repere(c.u, c.lat) : c;
       COLONNES.push({ x: r.x, z: r.z, rayon: c.rayon, sommet: c.sommet, graine: c.graine ?? i + 1, genre: c.genre || 0 });
+    });
+    (DEF.blocs || []).forEach((b, i) => {
+      const r = b.x === undefined ? repere(b.u, b.lat || 0) : { x: b.x, z: b.z, tx: -1, tz: 0 }, a = (b.cap || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+      const ux = r.tx * ca - r.tz * sa, uz = r.tz * ca + r.tx * sa;
+      BLOCS.push({ x: r.x, z: r.z, ux, uz, wx: uz, wz: -ux, long: b.long, prof: b.prof, bas: b.bas ?? -30, sommet: b.sommet, boite: Math.hypot(b.long, b.prof), graine: b.graine ?? i + 1, genre: b.genre || 'mur', plus: b });
+    });
+    (DEF.poutres || []).forEach((p, i) => {
+      const a = { x: p.a[0], y: p.a[1], z: p.a[2] }, b = { x: p.b[0], y: p.b[1], z: p.b[2] };
+      POUTRES.push({ a, b, rayon: p.rayon, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, boite: Math.hypot(b.x - a.x, b.z - a.z) / 2 + p.rayon, graine: p.graine ?? i + 1, genre: p.genre || 'colonne' });
     });
   }
   return DEF;

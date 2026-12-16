@@ -10,14 +10,14 @@ Jouer : https://meta-h777.github.io/sillage/
 
 ## L'Odyssée de Nao
 
-Quatre mers jouables (Récif du Couchant, Baie des Lanternes, Passe des Glaces, Forêt d'Émeraude), une en chantier. Chaque mer a quatre épreuves, chacune avec ses médailles de bronze, d'argent et d'or :
+Cinq mers jouables : Récif du Couchant, Baie des Lanternes, Passe des Glaces, Forêt d'Émeraude, Cité Engloutie. Chaque mer a quatre épreuves, chacune avec ses médailles de bronze, d'argent et d'or :
 
 - Course : le contre-la-montre sur le circuit.
 - Duel : battre les rivaux de la mer, un par un.
 - Perles : la Chasse aux perles, une minute pour suivre le collier.
 - Traque : la créature de la mer est derrière Nao, de plus en plus vite ; tenir le plus longtemps possible. Le sonar, en haut à gauche, la montre arriver.
 
-Les médailles ouvrent les mers suivantes (3 pour la deuxième, 9 pour la troisième, 18 pour la quatrième). Les coquillages gagnés en jouant s'échangent contre des robes et des sillages, au Garage ou dans les offres du jour de la Boutique ; rien ne s'achète avec de l'argent. Dans Réglages, « Toutes les mers ouvertes » sert aux testeurs.
+Les médailles ouvrent les mers suivantes (3 pour la deuxième, 9 pour la troisième, 18 pour la quatrième, 28 pour la cinquième). Les coquillages gagnés en jouant s'échangent contre des robes et des sillages, au Garage ou dans les offres du jour de la Boutique ; rien ne s'achète avec de l'argent. Dans Réglages, « Toutes les mers ouvertes » sert aux testeurs.
 
 ## Essais sans affichage
 

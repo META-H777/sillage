@@ -3,8 +3,9 @@
 // Les formes sont lisses et rondes (voir beaute.js) ; seuls les brins d'herbe, galets et étoiles restent en facettes.
 // Aucune dépendance à three.js ici : ce fichier produit des tableaux de sommets, que rendu.js transforme en maillages.
 import { clamp01, smoothstep } from './nage.js';
-import { hauteur, hauteurAvant, distPiste, dansOvale, distRaccourci, distGalerie, bornes, GALERIE, ARCHES, COLONNES, bruit, R, L, RACCOURCI_X } from './recif.js';
+import { hauteur, hauteurAvant, distPiste, dansOvale, distRaccourci, distGalerie, bornes, GALERIE, ARCHES, COLONNES, BLOCS, bruit, R, L, RACCOURCI_X } from './recif.js';
 import { Maillage, rocherMoussu, tubesLisses, domeLisse, doigtsLisses, varech, lampion, cristaux, pilier, troncGeant, liane, radeau, gerbe, grandeRacine, caillouMoussu, retombee } from './beaute.js';
+import { batirCite, raisDeLaCite, Fresques } from './pierres.js';
 
 
 export const SECTEURS = 12;
@@ -379,9 +380,9 @@ function semerRais(piste, o) {
 
 function decorLibre(piste, P) {
   const rng = alea(7 + P.genre.length * 13);
-  const nuit = P.genre === 'nuit', glace = P.genre === 'glace', sylve = P.genre === 'foret';
-  const rais = sylve ? semerRais(piste, P.rais) : null; // les grands rais de lumière : le fond s'éclaire à leur pied, js/rendu.js les dessine
-  const secteurs = Array.from({ length: SECTEURS }, () => ({ solide: new Constructeur(), souple: new Constructeur(), lisse: new Maillage(), lames: new Maillage() }));
+  const nuit = P.genre === 'nuit', glace = P.genre === 'glace', sylve = P.genre === 'foret', cite = P.genre === 'cite';
+  const rais = sylve ? semerRais(piste, P.rais) : cite ? raisDeLaCite(piste, P.rais) : null; // les grands rais de lumière : le fond s'éclaire à leur pied, js/rendu.js les dessine
+  const secteurs = Array.from({ length: SECTEURS }, () => ({ solide: new Constructeur(), souple: new Constructeur(), lisse: new Maillage(), lames: new Maillage(), ...(cite ? { pierre: new Maillage(), fresques: new Fresques(), toits: new Maillage(), hautes: new Fresques(), haut: new Maillage() } : {}) }));
   const Lp = piste.longueur;
   const secteurA = (s) => secteurs[Math.min(SECTEURS - 1, Math.floor((((s % Lp) + Lp) % Lp) / Lp * SECTEURS))];
   const lueurs = []; // ce qui éclaire le fond autour de lui : { x, y, z, r, c } (voir « lumiere », plus bas)
@@ -393,6 +394,7 @@ function decorLibre(piste, P) {
     const d = distPiste(x, z);
     const n = bruit(x * 0.35 + 3.1, z * 0.35 + 8.7), fin = bruit(x * 1.3 + 20, z * 1.3 + 5);
     let c, sable = 0;
+    if (cite) return dalles(x, z, h, pente, d, n, fin);
     if (h > -0.15) {
       // Hors de l'eau : roche et mousse de nuit, ou neige sur la banquise (bleutée dans les creux et sur les pentes).
       c = mix(P.air, P.mousseAir, glace ? clamp01(pente * 1.6 + (0.5 - n) * 0.5) : clamp01((1 - pente) * 1.2) * smoothstep(0.1, 0.9, h) * (0.4 + n));
@@ -424,10 +426,29 @@ function decorLibre(piste, P) {
     return { c: ton(c, 0.93 + fin * 0.14), sable };
   };
 
+  // Le sol de la cité : des dalles, que le sable recouvre par endroits ; des quais de pierre de taille, où l'algue a pris ; au large, le fond nu.
+  function dalles(x, z, h, pente, d, n, fin) {
+    const dehors = !dansOvale(x, z), mur = smoothstep(0.16, 0.42, pente), vert = smoothstep(0.46, 0.76, bruit(x * 0.11 + 63, z * 0.11 + h * 0.09 + 29));
+    if (h > -0.1) { // les quais, au sec : pierre pâle, herbe rase entre les dalles
+      const c = mix(mix(P.air, P.pierreClaire, n), P.mousseAir, (1 - mur) * smoothstep(0.42, 0.70, bruit(x * 0.13 + 9, z * 0.13 + 4)) * 0.85);
+      return { c: ton(c, 0.93 + fin * 0.14), sable: (1 - mur) * 0.45 };
+    }
+    let c = mix(mix(P.pierre, P.pierreClaire, n * 0.8), P.pierreOmbre, smoothstep(0.50, 0.78, bruit(x * 0.19 + 7, z * 0.19 + h * 0.2)) * (0.35 + 0.35 * mur));
+    c = mix(c, P.algue, vert * (0.28 + 0.46 * mur) * smoothstep(0.5, -2.5, h));
+    let sable = (1 - mur) * smoothstep(0.40, 0.60, bruit(x * 0.13 + 21, z * 0.13 + 3) * 0.75 + fin * 0.25 + smoothstep(6, 12, d) * 0.06);
+    c = mix(c, mix(P.sable, P.sableClair, n), sable * 0.92);
+    if (dehors && h < -2 && d > 24) { const l = smoothstep(24, 40, d); c = mix(c, P.large, l); sable = Math.max(sable, l); }
+    let k = 0;
+    for (const r of rais) { const dx = x - r.bx, dz = z - r.bz, R2 = r.large * r.large * 3.2, q = (dx * dx + dz * dz) / R2; if (q < 1) k = Math.max(k, (1 - q) * (1 - q) * r.force); }
+    return { c: ton(mix(c, P.clair, k * 0.45), 0.93 + fin * 0.14), sable };
+  }
+
   // Semis le long du tour : « essais » tirages entre dmin et dmax de la ligne idéale, de part et d'autre.
   const poses = [];
   const libre = (x, z, r) => poses.every((q) => Math.hypot(q.x - x, q.z - z) > q.r + r);
-  const loinDesPiliers = (x, z, r) => COLONNES.every((c) => Math.hypot(c.x - x, c.z - z) > c.rayon + r + 0.6);
+  const loinDesPiliers = (x, z, r) => COLONNES.every((c) => Math.hypot(c.x - x, c.z - z) > c.rayon + r + 0.6) && BLOCS.every((b) => {
+    const dx = x - b.x, dz = z - b.z; return b.bas > -20 || Math.abs(dx * b.ux + dz * b.uz) > b.long + r * 0.6 || Math.abs(dx * b.wx + dz * b.wz) > b.prof + r * 0.6;
+  });
   const semer = (essais, dmin, dmax, rayon, pose, hasard = rng) => {
     for (let e = 0; e < essais; e++) {
       const s = hasard() * Lp, p = piste.pointA(s), t = piste.tangenteA(s), tl = Math.hypot(t.x, t.z) || 1;
@@ -532,6 +553,10 @@ function decorLibre(piste, P) {
     }
   }
 
+  // La cité : toute sa pierre, ses peintures et ses jardins sont dans js/pierres.js.
+  const sortieCite = {};
+  if (cite) batirCite({ piste, secteurA, P, rng, semer, pente, choisir, feux, sortie: sortieCite });
+
   // Petites choses du sable : herbes, galets, étoiles (ou éclats de glace).
   const b = bornes();
   for (let i = 0; i < 5200; i++) {
@@ -542,13 +567,13 @@ function decorLibre(piste, P) {
     const sec = secteurA(piste.projeter({ x, y: Math.min(y + 4, -4), z })), r = rng();
     if (d < 3.2) {
       if (r < 0.26 && !glace) herbe(sec.souple, x, y, z, 0.7 + rng() * 0.5, rng);
-      else if (r < 0.42) galet(sec.solide, x, y, z, 0.12 + rng() * 0.2, rng, glace ? [0.62, 0.84, 0.96] : sylve ? [0.30, 0.34, 0.24] : [0.12, 0.14, 0.28]);
-      else if (r < 0.47) etoile(sec.solide, x, y, z, 0.8 + rng() * 0.6, rng, glace ? [0.98, 0.72, 0.80] : sylve ? choisir(P.coraux) : (rng() < 0.5 ? [0.40, 0.95, 1.0] : [1.0, 0.50, 0.85]));
+      else if (r < 0.42) galet(sec.solide, x, y, z, 0.12 + rng() * 0.2, rng, glace ? [0.62, 0.84, 0.96] : sylve ? [0.30, 0.34, 0.24] : cite ? P.pierre : [0.12, 0.14, 0.28]);
+      else if (r < 0.47) etoile(sec.solide, x, y, z, 0.8 + rng() * 0.6, rng, glace ? [0.98, 0.72, 0.80] : sylve || cite ? choisir(P.coraux) : (rng() < 0.5 ? [0.40, 0.95, 1.0] : [1.0, 0.50, 0.85]));
     } else if (r < (glace ? 0.06 : sylve ? 0.34 : 0.20)) herbe(sec.souple, x, y, z, 1 + rng() * 0.6, rng);
   }
 
   // La crête et la berge, visibles pendant les sauts : blocs (de roche ou de glace), et quelques lampions sur l'atoll.
-  for (let i = 0; i < 520; i++) {
+  for (let i = 0; i < (cite ? 0 : 520); i++) {
     const x = b.x0 + rng() * (b.x1 - b.x0), z = b.z0 + rng() * (b.z1 - b.z0), d = distPiste(x, z);
     if (d < 9 || d > 30) continue;
     const y = hauteur(x, z);
@@ -566,7 +591,7 @@ function decorLibre(piste, P) {
     // Ici les arches sont des racines, rangées avec leur portion de circuit.
     const tresse = { ...P.tronc, pied: P.varech.pied, bout: P.varech.haut, or: P.varech.or };
     ARCHES.forEach((a) => { const sec = secteurA(piste.projeter({ x: a.x, y: -6, z: a.z })); grandeRacine(sec.lisse, sec.lames, a, tresse, rng); });
-  } else ARCHES.forEach((a) => arche(arches, a, P.arche, nuit ? 0.35 : 0.12));
+  } else if (!cite) ARCHES.forEach((a) => arche(arches, a, P.arche, nuit ? 0.35 : 0.12));
   if (nuit) {
     // Chaque arche porte une guirlande de lampions sous sa voûte.
     const guirlande = alea(53);
@@ -599,11 +624,20 @@ function decorLibre(piste, P) {
   } : null;
 
   let triangles = arches.triangles;
-  const dalles = fondLibre(couleur, lumiere);
-  dalles.forEach((d) => { triangles += d.indices.length / 3; });
+  const sol = fondLibre(couleur, lumiere);
+  sol.forEach((d) => { triangles += d.indices.length / 3; });
   const sortie = secteurs.map((s) => {
     triangles += s.solide.triangles + s.souple.triangles + s.lisse.triangles + s.lames.triangles;
-    return { solide: s.solide.tableaux(), souple: s.souple.tableaux(), lisse: s.lisse.tableaux(), lames: s.lames.tableaux() };
+    const t = { solide: s.solide.tableaux(), souple: s.souple.tableaux(), lisse: s.lisse.tableaux(), lames: s.lames.tableaux() };
+    if (cite) for (const k of ['pierre', 'fresques', 'toits', 'hautes', 'haut']) { triangles += s[k].triangles; t[k] = s[k].tableaux(); }
+    return t;
   });
-  return { dalles, secteurs: sortie, arches: arches.tableaux(), triangles, lueurs: lueurs.length, feux: new Float32Array(feux), rais };
+  let pierres = null;
+  if (cite) {
+    const { phare, odyssee, mosaique, colosse } = sortieCite;
+    triangles += odyssee.triangles + mosaique.triangles;
+    for (const k of Object.keys(phare)) { triangles += phare[k].triangles; phare[k] = phare[k].tableaux(); }
+    pierres = { phare, odyssee: odyssee.tableaux(), mosaique: mosaique.tableaux(), colosse };
+  }
+  return { dalles: sol, secteurs: sortie, arches: arches.tableaux(), triangles, lueurs: lueurs.length, feux: new Float32Array(feux), rais, cite: pierres };
 }

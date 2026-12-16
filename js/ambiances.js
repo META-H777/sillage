@@ -90,6 +90,32 @@ export const AMBIANCES = {
       feuillesA: 50, // m : au-delà, sous l'eau, les feuilles ne sont plus dessinées (js/rendu.js)
     },
   },
+
+  // La Cité Engloutie : grand soleil sur une ville minoenne. Murs crème, colonnes rouges à chapiteaux bleu et or, dans une eau de lapis.
+  cite: {
+    ciel: 4,
+    soleil: { hauteur: 30, cap: 84, couleur: [1.0, 0.88, 0.62], force: 0.98 },
+    eauHaut: [0.22, 0.38, 0.50], eauBas: [0.07, 0.13, 0.27], airHaut: [0.82, 0.82, 0.88], airBas: [0.50, 0.42, 0.36],
+    eauClaire: [0.11, 0.56, 0.78], eauProfonde: [0.012, 0.13, 0.44], brumeAir: [0.98, 0.86, 0.66], brume: [0.0198, 0.0032],
+    caustiques: [1.5, 1.25, 0.7],
+    cielBas: [0.08, 0.40, 0.54], cielSoleil: [1.0, 0.90, 0.62],
+    eau: { peuProfond: [0.10, 0.58, 0.68], horizon: [1.0, 0.86, 0.62], haut: [0.34, 0.62, 0.88], soleil: [1.0, 0.92, 0.70] },
+    rayons: { couleur: [1.0, 0.80, 0.40], force: 0.36 },
+    lueur: 1.0, plancton: [1.0, 0.95, 0.74, 0.7],
+    decor: {
+      genre: 'cite',
+      sable: [0.70, 0.60, 0.44], sableClair: [0.84, 0.75, 0.56], roche: [0.36, 0.33, 0.36], rocheClaire: [0.72, 0.62, 0.50],
+      air: [0.80, 0.70, 0.54], mousseAir: [0.56, 0.60, 0.34], large: [0.05, 0.16, 0.34], lagune: [0.74, 0.66, 0.50],
+      arche: [0.62, 0.52, 0.40],
+      pierre: [0.74, 0.64, 0.49], pierreClaire: [0.90, 0.82, 0.66], pierreOmbre: [0.44, 0.37, 0.36],
+      rouge: [0.66, 0.17, 0.12], rougeClair: [0.84, 0.38, 0.25], bleu: [0.08, 0.17, 0.46], bleuClair: [0.20, 0.42, 0.72], or: [1.0, 0.72, 0.26],
+      algue: [0.22, 0.40, 0.28], clair: [1.0, 0.94, 0.70],
+      rocher: { sombre: [0.22, 0.22, 0.28], claire: [0.50, 0.45, 0.42], mousseSombre: [0.12, 0.30, 0.22], mousseClaire: [0.46, 0.62, 0.30], lueur: 0 },
+      varech: { pied: [0.05, 0.20, 0.16], haut: [0.22, 0.52, 0.30], or: [0.72, 0.72, 0.30] },
+      coraux: [[1.0, 0.40, 0.30], [1.0, 0.62, 0.24], [0.94, 0.30, 0.44], [0.98, 0.80, 0.42]],
+      rais: { cap: 84, penche: 0.36 },
+    },
+  },
 };
 
 export const ambiance = (id) => AMBIANCES[id] || AMBIANCES.recif;

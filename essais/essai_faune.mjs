@@ -60,7 +60,7 @@ for (const id of mers) {
   const especes = plan.bancs.especes.map((e) => (typeof e === 'string' ? e : e.modele));
   especes.forEach((e) => { noms.add(e); noms.add(e + '_loin'); });
   if (plan.fond) { noms.add(plan.fond.modele); if (plan.fond.genre === 'essaims') noms.add(plan.fond.modele + '_loin'); }
-  plan.surface.forEach((g) => noms.add(g.modele)); noms.add(plan.large.modele); noms.add(plan.creature.modele);
+  plan.surface.forEach((g) => noms.add(g.modele)); [plan.public, plan.vols, plan.statue].forEach((g) => g && noms.add(g.modele)); [plan.public, plan.vols].forEach((g) => g && noms.add(g.modele + '_loin')); noms.add(plan.large.modele); noms.add(plan.creature.modele);
   verifier('tous les modèles nommés sont dans ' + plan.fichier.split('/').pop(), [...noms].every((n) => f[n]), [...noms].filter((n) => !f[n]).join(', ') || noms.size + ' modèles');
   const sains = [...noms].filter((n) => f[n]).filter((n) => {
     const m = f[n], k = m.positions.length / 3;
@@ -107,7 +107,21 @@ for (const id of mers) {
   const T = vie.large && vie.large.tour;
   verifier('la grande bête a son tour au large', !!T, T ? plan.large.modele + ', ' + Math.round(T.ax * 2) + ' × ' + Math.round(T.az * 2) + ' m' : '');
   verifier('la créature attend, cachée', !!vie.requin && !vie.requin.visible);
-  verifier('pas plus lourde que le récif en ligne', vie.triangles <= 100000, Math.round(vie.triangles) + ' triangles si tout était vu de près à la fois');
+  // Le vrai poids : la caméra fait le tour, et chaque groupe se montre de près, de loin ou pas du tout (sans même compter ce qui est derrière elle).
+  let pire = 0, ou = 0;
+  for (let s = 0; s < p.longueur; s += 4) {
+    const q = p.pointA(s), cam = { position: new Vecteur(q.x, -5, q.z), getWorldDirection: (v) => v.set(1, 0, 0) };
+    vie.maj(0.016, 1, q, cam);
+    const n = vie.bancs.reduce((t, b) => t + (b.pres.visible ? b.triangles : b.loin.visible ? b.trianglesLoin : 0) * b.nombre, 0);
+    if (n > pire) { pire = n; ou = s / p.longueur; }
+  }
+  verifier('elle reste légère tout le long du tour', pire <= 45000 && vie.triangles <= 130000, 'au pire ' + Math.round(pire) + ' triangles à portée de vue, à ' + Math.round(ou * 100) + ' % du tour (' + Math.round(vie.triangles) + ' si tout était vu de près à la fois)');
+  if (plan.public) {
+    const g = vie.bancs.filter((b) => b.genre === 'public'), n = g.reduce((s, b) => s + b.nombre, 0), q = g.flatMap((b) => b.places);
+    verifier('le public est assis sur ses gradins', n === plan.public.nombre && q.every((o) => distance(o.x, o.y + 0.02, o.z) < 0.06 && distPiste(o.x, o.z) > 6), n + ' places, à ' + Math.min(...q.map((o) => distPiste(o.x, o.z))).toFixed(1) + ' m au moins de la ligne');
+  }
+  if (plan.vols) { const g = vie.bancs.filter((b) => b.genre === 'vol'); verifier('des oiseaux dans le ciel', g.length === plan.vols.autour.length && g.every((b) => b.centre.y > 5), g.length + ' vols'); }
+  if (plan.statue) verifier('la statue est sur son socle', !!vie.statue && Math.abs(vie.statue.matrix.elements[13] - hauteur(vie.statue.matrix.elements[12], vie.statue.matrix.elements[14])) < 6);
 
   // ---------------------------------------------------------------- elle vit : une minute sans un nombre fou
   const camera = { position: new Vecteur(p.pointA(0).x, -3, p.pointA(0).z), getWorldDirection: (v) => v.set(1, 0, 0) };

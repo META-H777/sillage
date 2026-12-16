@@ -206,7 +206,7 @@ class Partie {
       dire: (texte) => this.dire(texte, 'blanc', 2, 'moyen'),
     });
     this.enVersus = false; this.versusGo = 0; this.versusTop = 0; this.versusFete = false;
-    this.invitation = lireCode(location.search); // arrivé par un lien d'invitation : on ira droit au duel
+    this.invitation = /[?&]duel=/i.test(location.search) ? lireCode(location.search) : ''; // arrivé par un lien d'invitation : on ira droit au duel
     this.garage = new Garage(() => memoire(CLE_GARAGE), (t) => { if (!this.fige) memoire(CLE_GARAGE, t); }, medaillesDe('recif', 'course', this.recordDe('recif')));
     this.majPalmares();
     this.rayon = 'robe';

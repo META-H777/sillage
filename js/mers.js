@@ -40,10 +40,11 @@ export const MERS = [
     epreuves: { course: [87, 74.5, 63], perles: [26, 46, 68], traque: [22, 38, 60] },
   },
   {
-    id: 'cite', numero: 5, nom: 'Cité Engloutie', court: 'Cité', pret: false, ouvre: 28,
+    id: 'cite', numero: 5, nom: 'Cité Engloutie', court: 'Cité', pret: true, ouvre: 28,
     accroche: 'Des colonnes, des arches et des places noyées. La dernière course de l\'Odyssée.',
-    creature: { id: 'gardien', nom: 'le gardien', cri: 'Le gardien !', conseil: '' },
+    creature: { id: 'gardien', nom: 'le gardien', cri: 'Le gardien !', conseil: 'Gardien ! Écarte-toi quand il charge' },
     vignette: ['#ffe2a8', '#e8a25c', '#3aa6a0', '#16406a'],
+    epreuves: { course: [96.5, 82.5, 70], perles: [26, 47, 67], traque: [18, 31, 51] },
   },
 ];
 

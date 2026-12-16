@@ -2,6 +2,7 @@
 // Portage des shaders du prototype : brume d'eau, caustiques, fenêtre de surface, ciel du soir.
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 import { construireDecor } from './decor.js';
+import { peindreFresques, peindreMosaique, peindreOdyssee, peindreAppareil } from './fresques.js';
 import { COURANT, R, RACCOURCI_X, hauteur, distance, anneaux as listeAnneaux } from './recif.js';
 import { DEG, clamp, clamp01 } from './nage.js';
 import { sculpter, YEUX } from './nao.js';
@@ -33,9 +34,10 @@ const U = {
   uSoleilCouleur: { value: peinte(1, 0.88, 0.66).multiplyScalar(1.05) },
   uGrain: { value: null }, // petite image de bruit qui se répète : le grain des matières
   uFeuilles: { value: null }, // image de feuillage qui se répète : le tapis de la Forêt d'Émeraude (rien dans les autres mers)
+  uAppareil: { value: null }, // image de pierre de taille qui se répète : les murs et les dalles de la Cité Engloutie
   // Ce qui change d'une mer à l'autre (js/ambiances.js) ; les valeurs de départ sont celles du Récif du Couchant.
   uCaustTeinte: { value: new THREE.Vector3(1.7, 1.3, 0.6) }, // la couleur des caustiques : dorées au couchant, bleues sous la lune
-  uCielMode: { value: 0 },                                   // 0 couchant, 1 nuit de pleine lune, 2 aube polaire, 3 matin de brume en forêt
+  uCielMode: { value: 0 },                                   // 0 couchant, 1 nuit de pleine lune, 2 aube polaire, 3 matin de brume en forêt, 4 grand soleil sur la cité
   uLueur: { value: 0 },                                      // force de ce qui luit de lui-même dans le décor
   uAppoint: { value: new THREE.Vector3(0, 0, 0) },           // lumière d'appoint sur les dauphins, pour qu'ils restent lisibles de nuit
 };
@@ -282,7 +284,67 @@ vec3 cielDeForet(vec3 dir, float fin) {
   return c;
 }
 
+// Le grand soleil de la Cité Engloutie : un ciel de lapis qui tourne à l'or, de hauts nuages crème, un volcan qui fume au loin,
+// et tout autour ce qui dépasse encore de la ville : des palais à étages, leurs colonnes et leurs cornes de pierre.
+// Hauteur d'un front de palais dans la direction « az » : « n » bâtiments font le tour de l'horizon ; « creux » vaut 1 entre deux colonnes.
+float palais(float az, float n, float graine, float haut, out float creux) {
+  float x = (az / 6.28318 + 0.5) * n, id = mod(floor(x), n), f = fract(x);
+  float h = h21(vec2(id, graine)), k = h21(vec2(id, graine + 3.7)), q = h21(vec2(id, graine + 8.1));
+  float ile = smoothstep(0.40, 0.62, bruit2(vec2(cos(az), sin(az)) * 1.7 + graine));          // la ville ne tient pas tout l'horizon
+  float g = 0.10 + 0.20 * k, d = 0.92 - 0.22 * q, etage = step(g, f) * step(f, d);             // l'étage du haut est en retrait
+  float bas = step(0.02, f) * step(f, 0.98) * (0.34 + 0.24 * k), y = max(bas, etage * (0.55 + 0.45 * h)) * step(0.16, h);
+  float corne = max(1.0 - abs(f - g - 0.05) / 0.035, 1.0 - abs(f - d + 0.05) / 0.035);          // deux cornes au bord du toit
+  y += etage * sat(corne) * 0.13 * step(0.45, q) * step(0.16, h);
+  creux = etage * step(0.42, k) * step(0.5, fract((f - g) / max(d - g, 0.01) * (3.0 + floor(q * 3.0)) - 0.25)) * step(0.08, f - g) * step(0.08, d - f);
+  return haut * y * ile;
+}
+vec3 cielDeCite(vec3 dir, float fin) {
+  float h = max(dir.y, 0.0);
+  vec3 sun = normalize(uSoleilDir);
+  float s = sat(dot(dir, sun));
+  float cote = pow(sat(dot(normalize(dir.xz + 0.0001), normalize(sun.xz)) * 0.5 + 0.5), 3.0);
+  vec3 c = mix(ecran(vec3(1.0, 0.86, 0.60)), ecran(vec3(0.98, 0.84, 0.70)), smoothstep(0.0, 0.10, h));
+  c = mix(c, ecran(vec3(0.56, 0.78, 0.88)), smoothstep(0.06, 0.30, h));
+  c = mix(c, ecran(vec3(0.20, 0.50, 0.84)), smoothstep(0.24, 0.62, h));
+  c = mix(c, ecran(vec3(0.07, 0.24, 0.62)), smoothstep(0.55, 1.0, h));
+  c += ecran(vec3(1.0, 0.70, 0.30)) * cote * (1.0 - smoothstep(0.0, 0.34, h)) * 0.34;
+  c += uSoleilCiel * (pow(s, 5.0) * 0.20 + pow(s, 40.0) * 0.55);
+  // De grands cumulus, en deux tons francs : crème au soleil, bleu doux dessous.
+  vec2 q = dir.xz / (h + 0.16) * 0.62 + vec2(uTemps * 0.004, 0.0);
+  float n = fbm(q), couv = smoothstep(0.50, 0.60, n) * smoothstep(0.02, 0.12, h);
+  if (couv > 0.001) {
+    float lum = 0.6;
+    if (fin > 0.5) lum = sat(0.50 + (n - fbm(q + normalize(sun.xz) * 0.16)) * 5.0);
+    vec3 nuage = mix(ecran(vec3(0.62, 0.74, 0.88)), ecran(vec3(1.0, 0.96, 0.86)), lum) + uSoleilCiel * pow(s, 4.0) * 0.30;
+    c = mix(c, nuage, couv * mix(0.45, 0.90, fin) * (0.55 + 0.45 * smoothstep(0.04, 0.24, h)));
+  }
+  c += uSoleilCiel * smoothstep(0.99885, 0.99925, s) * 3.0 * (1.0 - couv * 0.6) * fin;
+  if (fin < 0.5) return c;
+  float az = atan(dir.x, dir.z);
+  vec3 voile = mix(ecran(vec3(0.86, 0.84, 0.84)), ecran(vec3(1.0, 0.84, 0.58)), cote);
+  // Le volcan : un cône au flanc creusé, le cratère ouvert, et sa fumée couchée par le vent.
+  float v = az - 2.55, pente = 1.0 - abs(v) / 0.42, cone = 0.165 * pow(sat(pente), 1.45) * (0.94 + 0.10 * bruit2(vec2(az * 26.0, 3.0)));
+  cone = min(cone, 0.128 + 0.010 * bruit2(vec2(az * 60.0, 9.0)));
+  vec2 fu = vec2(v - 0.9 * max(dir.y - 0.125, 0.0) - 2.4 * pow(max(dir.y - 0.125, 0.0), 2.0), dir.y - 0.125);
+  float large = 0.018 + fu.y * 0.42, panache = fbm(vec2(fu.x * 16.0 - uTemps * 0.02, fu.y * 11.0 - uTemps * 0.05));
+  float fumee = smoothstep(large * 1.5, large * 0.2, abs(fu.x) - (panache - 0.5) * large * 1.6) * smoothstep(-0.012, 0.012, fu.y) * smoothstep(0.46, 0.10, fu.y);
+  c = mix(c, mix(ecran(vec3(0.72, 0.70, 0.76)), ecran(vec3(1.0, 0.94, 0.84)), sat(0.25 + panache * 1.1 + cote * 0.3)), fumee * 0.80);
+  vec3 roc = mix(ecran(vec3(0.46, 0.52, 0.66)), voile, 0.42 + 0.40 * smoothstep(0.10, 0.0, dir.y));
+  roc += ecran(vec3(1.0, 0.74, 0.46)) * 0.16 * smoothstep(0.05, -0.10, v) * smoothstep(0.40, 0.62, bruit2(vec2(az * 30.0 + dir.y * 40.0, dir.y * 22.0)));
+  c = mix(c, roc, smoothstep(cone + 0.002, cone - 0.002, dir.y) * step(0.0005, cone) * 0.94);
+  // Les palais, au loin puis plus près ; entre leurs colonnes, on voit le jour.
+  float trou, l1 = palais(az, 46.0, 2.0, 0.062, trou);
+  float m1 = smoothstep(l1 + 0.0012, l1 - 0.0012, dir.y) * step(0.0005, l1) * (1.0 - trou * step(l1 * 0.52, dir.y) * step(dir.y, l1 * 0.86) * 0.75);
+  c = mix(c, mix(ecran(vec3(0.74, 0.66, 0.66)), voile, 0.48), m1 * 0.92);
+  float l2 = palais(az, 27.0, 17.0, 0.044, trou);
+  float m2 = smoothstep(l2 + 0.0010, l2 - 0.0010, dir.y) * step(0.0005, l2) * (1.0 - trou * step(l2 * 0.52, dir.y) * step(dir.y, l2 * 0.86) * 0.85);
+  vec3 mur = mix(ecran(vec3(0.60, 0.44, 0.42)), ecran(vec3(0.98, 0.84, 0.62)), 0.30 + 0.45 * (1.0 - cote) + 0.15 * step(0.5, fract(az * 27.0)));
+  c = mix(c, mix(mur, voile, 0.22), m2);
+  return c;
+}
+
 vec3 cielDuSoir(vec3 dir, float fin) {
+  if (uCielMode > 3.5) return cielDeCite(dir, fin);
   if (uCielMode > 2.5) return cielDeForet(dir, fin);
   if (uCielMode > 1.5) return cielPolaire(dir, fin);
   if (uCielMode > 0.5) return cielDeNuit(dir, fin);
@@ -389,6 +451,9 @@ uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uO
 uniform sampler2D uGrain; uniform float uGrainF;
 #ifdef SYLVE
 uniform sampler2D uFeuilles;
+#endif
+#ifdef PIERRE
+uniform sampler2D uAppareil;
 #endif
 uniform float uLueur; uniform vec3 uAppoint;
 #ifdef ECLAIRE
@@ -604,7 +669,28 @@ void main() {
     feuillu = mix(feuillu, feuillu * vec3(1.80, 1.20, 0.50), fe.g * 0.60);
     albedo = mix(albedo, feuillu, (1.0 - vCol.a) * 0.92);
   #endif
+  #ifdef PIERRE
+    // La pierre de taille : des blocs en quinconce, chacun son ton, les joints en creux. Sur le fond, le sable la recouvre par endroits ;
+    // sur les murs, la matière est dite par le quatrième nombre de la couleur : enduit peint (0), blocs (0,35), bronze et or (1).
+    #ifdef FOND
+      float appareil = 1.0 - vCol.a, metal = 0.0;
+    #else
+      float metal = smoothstep(0.62, 0.92, vCol.a), appareil = smoothstep(0.10, 0.30, vCol.a) * (1.0 - metal);
+    #endif
+    vec3 pq = n * n; pq *= pq; pq *= pq; pq /= pq.x + pq.y + pq.z;
+    vec2 ap = texture2D(uAppareil, vPos.zy / 7.2).rg * pq.x + texture2D(uAppareil, vPos.xz / 9.6 + 0.37).rg * pq.y + texture2D(uAppareil, vPos.xy / 7.2 + 0.71).rg * pq.z;
+    albedo *= mix(1.0, 0.16 + 1.12 * ap.r, appareil);
+    albedo = mix(albedo, albedo * vec3(1.26, 0.97, 0.72), (ap.g - 0.30) * appareil);
+  #endif
   vec3 c = eclairer(albedo, n, vPos, V, uCaust, uRim) + uEmission;
+  #if defined(PIERRE) && !defined(FOND)
+    if (metal > 0.01) { // le bronze doré : il renvoie l'eau et le soleil
+      vec3 Lm = normalize(vec3(uSoleilDir.x * 0.8, 0.8, uSoleilDir.z * 0.8)), rf = reflect(-V, n);
+      float haut = smoothstep(-0.35, 0.75, rf.y), air = step(0.0, vPos.y);
+      vec3 miroir = mix(mix(uEauProfonde, mix(uEauClaire, vec3(1.0), 0.35), haut) * 1.5, mix(vec3(0.10, 0.05, 0.02), vec3(0.50, 0.40, 0.28), haut), air);
+      c = mix(c, c * mix(0.50, 0.30, air) + albedo * (miroir + uSoleilCouleur * (pow(sat(dot(n, normalize(Lm + V))), 24.0) * mix(2.6, 1.6, air) + pow(sat(dot(rf, Lm)), 3.0) * mix(0.8, 0.35, air))), metal);
+    }
+  #endif
   #ifdef LUEUR
     // Ce qui luit de lui-même (lampions, mousses, coraux de nuit, cristaux) : le poids est peint sommet par sommet.
     float lu = vCol.a;
@@ -649,6 +735,7 @@ function surface(o = {}) {
   if (o.lueur) defines.LUEUR = 1;
   if (o.eclaire) defines.ECLAIRE = 1;
   if (o.sylve) defines.SYLVE = 1;
+  if (o.pierre) defines.PIERRE = 1;
   return new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -785,6 +872,7 @@ function geometrie(tab) {
   g.setAttribute('couleur', new THREE.BufferAttribute(tab.couleurs, 4, true));
   if (tab.normales) g.setAttribute('normal', new THREE.BufferAttribute(tab.normales, 3));
   if (tab.lumieres) g.setAttribute('lumiere', new THREE.BufferAttribute(tab.lumieres, 3, true));
+  if (tab.uvs) g.setAttribute('uv', new THREE.BufferAttribute(tab.uvs, 2));
   if (tab.indices) g.setIndex(new THREE.BufferAttribute(tab.indices, 1));
   g.computeBoundingSphere();
   return g;
@@ -949,28 +1037,52 @@ export class Rendu {
     const groupe = this.mer, R = this.amb.decor || null, libre = !!R;
     const decor = construireDecor(this.piste, R);
     this.triangles = decor.triangles;
-    if (decor.rais && !U.uFeuilles.value) U.uFeuilles.value = imageFeuilles();
-    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55, eclaire: !!decor.lueurs, sylve: !!decor.rais });
+    const sylve = libre && R.genre === 'foret', cite = libre && R.genre === 'cite';
+    if (sylve && !U.uFeuilles.value) U.uFeuilles.value = imageFeuilles();
+    if (cite && !this.peintures) this.peindreCite();
+    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55, eclaire: !!decor.lueurs, sylve, pierre: cite });
     const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
     const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true, lueur: libre });
     const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1, grain: 1, lueur: libre });
     const matLames = surface({ couleur: true, caust: 0.35, rim: 0.3, lisse: 1, souple: 0.6, translu: 0.3, double: true, grain: 0.45, lueur: libre });
     const matArche = surface({ couleur: true, caust: 0.5, rim: 0.3, lisse: 1, double: true, grain: 1, lueur: libre });
+    const matPierre = cite ? surface({ couleur: true, caust: 0.65, rim: 0.25, lisse: 1, grain: 0.7, pierre: true }) : null;
+    const peinte = cite ? (nom) => surface({ texture: this.peintures[nom], couleur: true, caust: 0.6, rim: 0.12, lisse: 1, grain: 0.35 }) : null, matFresque = cite ? peinte('fresques') : null;
     decor.dalles.forEach((d) => groupe.add(new THREE.Mesh(geometrie(d), matFond)));
-    groupe.add(new THREE.Mesh(geometrie(decor.arches), matArche));
+    if (decor.arches.positions.length) groupe.add(new THREE.Mesh(geometrie(decor.arches), matArche));
+    this.auSec = []; this.auFond = []; // ce qu'on ne dessine que hors de l'eau, ou que dessous : la surface cache l'un à l'autre (la Cité)
+    // La Cité : le Phare, sa longue frise et la mosaïque du Colosse se voient de partout ou portent leur propre image.
+    if (decor.cite) {
+      const D = decor.cite, mettre = (tab, mat) => { const m = new THREE.Mesh(geometrie(tab), mat); groupe.add(m); return m; };
+      mettre(D.phare.pierre, matPierre); mettre(D.phare.fresques, matFresque);
+      this.auSec = [mettre(D.phare.toits, matPierre), mettre(D.phare.hautes, matFresque)]; this.auFond = [mettre(D.odyssee, peinte('odyssee')), mettre(D.mosaique, peinte('mosaique'))];
+    }
     // Le décor est rangé par portions de circuit : on n'affiche que celles qui sont à portée de vue.
     this.secteurs = decor.secteurs.map((s) => {
       const g = new THREE.Group();
       const ajouter = (tab, mat) => { if (!tab.positions.length) return null; const m = new THREE.Mesh(geometrie(tab), mat); g.add(m); return m; };
-      ajouter(s.solide, matSolide); ajouter(s.souple, matSouple); ajouter(s.lisse, matLisse);
+      const bas = [ajouter(s.solide, matSolide), ajouter(s.souple, matSouple), ajouter(s.lisse, matLisse)];
       const lames = ajouter(s.lames, matLames);
+      if (s.pierre) {
+        ajouter(s.pierre, matPierre); ajouter(s.fresques, matFresque);
+        this.auFond.push(...[...bas, lames].filter(Boolean)); this.auSec.push(...[ajouter(s.toits, matPierre), ajouter(s.hautes, matFresque), ajouter(s.haut, matLames)].filter(Boolean));
+      }
       groupe.add(g);
       const boule = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere());
       return { groupe: g, lames: R && R.feuillesA ? lames : null, centre: boule.center, rayon: boule.radius };
     });
+    for (const m of this.auFond) m.visible = this._sousEau;
+    for (const m of this.auSec) m.visible = !this._sousEau;
     this.lampions = null;
     if (decor.feux && decor.feux.length) this.construireLampions(decor.feux);
     this.raisDecor = decor.rais || null; // les grands rais de la forêt, s'il y en a (voir construireLumieres)
+  }
+
+  /** Les peintures de la Cité Engloutie : dessinées une fois, la première fois qu'on y entre (js/fresques.js). */
+  peindreCite() {
+    const image = (c, repete) => { const t = new THREE.CanvasTexture(c); t.colorSpace = repete ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.anisotropy = 4; if (repete) t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+    U.uAppareil.value = image(peindreAppareil(), true);
+    this.peintures = { fresques: image(peindreFresques()), mosaique: image(peindreMosaique()), odyssee: image(peindreOdyssee()) };
   }
 
   /** Les fruits de lumière des lampions : une image lumineuse par lampion, qui se balance comme sa tige.
@@ -1837,6 +1949,8 @@ export class Rendu {
       this.eau.material.transparent = !sous;
       this.eau.material.depthWrite = sous;
       this.rayons.visible = sous;
+      for (const m of this.auFond) m.visible = sous;
+      for (const m of this.auSec) m.visible = !sous;
     }
     for (const s of this.secteurs) {
       const d = s.centre.distanceTo(cam) - s.rayon;

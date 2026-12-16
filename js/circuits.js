@@ -142,6 +142,94 @@ const EMERAUDE = {
   decalages: [[0, 0], [1.7, 0.5], [-1.2, -0.7], [1.2, 0.8], [1.4, 0.4], [1.6, -0.6], [-1.0, 0.3], [0.9, 0.2], [-1.0, 0.3], [1.5, -0.5]],
 };
 
-export const CIRCUITS = { lanternes: LANTERNES, glaces: GLACES, emeraude: EMERAUDE };
+/** Cité Engloutie : la dernière course de l'Odyssée, et un vrai plan de ville. On part de l'hippodrome, entre ses gradins. Au nord,
+    l'Avenue : deux rangées de colonnes rouges, dont deux se sont couchées en travers ; la ligne plonge dessous, un courant passe
+    par-dessus. À l'est, on tourne autour du Phare, une tour de 25 m de large. Puis le grand escalier, d'où l'on saute, les rues
+    du Quartier, le Temple au bout, et la Grande Place, où le Colosse se contourne par devant ou par derrière. */
+const rang = (n, f) => Array.from({ length: n }, (_, i) => f(i)).flat();
+const PHARE = [-59, 24.9];
+// Les maisons : [part du tour, écart de côté, demi-longueur, demi-profondeur, sommet]. Leur façade regarde le chenal.
+const MAISONS = [
+  // le coin de la grande fresque
+  [0.117, 12.6, 3.8, 2.8, 1.8], [0.139, 13.4, 3.4, 2.6, -0.4],
+  // derrière les colonnades de l'avenue
+  [0.165, -14.4, 4.2, 2.6, 2.2], [0.200, -11.4, 3.4, 2.4, -0.6], [0.228, -11.8, 4.4, 2.6, 3.0], [0.262, -14.6, 3.6, 2.4, -1.0], [0.288, -17.4, 4.2, 2.6, 2.0], [0.318, -17.6, 3.6, 2.4, 0.2],
+  [0.168, 14.8, 4.0, 2.6, -0.8], [0.198, 17.2, 4.2, 2.6, 2.6], [0.228, 17.0, 3.4, 2.4, -0.8], [0.258, 14.4, 4.2, 2.6, 1.6], [0.288, 11.6, 3.6, 2.4, -0.6], [0.316, 11.6, 4.4, 2.6, 2.8], [0.346, 13.8, 3.6, 2.6, 0.4],
+  // la place du Phare, vue du large
+  [0.392, 16.4, 4.2, 2.8, 1.8], [0.419, 17.0, 3.8, 2.8, -0.6], [0.445, 17.2, 4.6, 3.0, 3.2], [0.472, 17.2, 3.8, 2.8, 0.2], [0.499, 17.0, 4.4, 2.8, 2.4], [0.526, 16.2, 3.8, 2.8, -0.8],
+  // le Quartier : des rues plus étroites
+  [0.562, 11.2, 3.4, 2.6, 1.8], [0.646, -10.4, 3.8, 2.8, 2.0], [0.668, -10.2, 3.4, 2.6, -0.8], [0.690, -10.4, 3.6, 2.8, 2.6], [0.716, -10.6, 2.6, 2.6, -0.4], [0.742, -11.4, 2.6, 2.8, 1.8],
+  [0.652, 10.4, 2.4, 2.6, -0.6], [0.676, 10.4, 2.6, 2.8, 2.2], [0.708, 10.4, 3.2, 2.6, 0.2],
+  // la Grande Place
+  [0.792, 16.8, 4.6, 2.8, 2.4], [0.818, 18.2, 4.2, 2.8, -0.4], [0.844, 18.2, 4.8, 3.0, 3.0], [0.872, 17.4, 3.8, 2.8, 0.4], [0.905, 14.4, 3.6, 2.8, 1.6],
+];
+const CITE = {
+  id: 'cite', tours: 2, graine: 4,
+  fond: -12, plat: 5, mur: 14, crete: 1.4, creteVar: 0.3, rugosite: 0.35, calme: 0.25, terrasses: 4.4, large: -18,
+  collier: { large: 1.9, ecart: 3.4, passage: 1.9 }, // le ruban de la Chasse aux perles passe au large des colonnes, et ne plonge pas sur celles qui sont couchées
+  // Le pied de la grande fresque, qu'on voit de face en quittant l'hippodrome ; le parvis du Temple.
+  esplanades: [{ x: 79.5, z: 46, long: 9.5, prof: 8.2, y: -12 }, { x: -5, z: -49.5, long: 8.5, prof: 9.5, y: -11.9 }],
+  trace: [
+    [80, 2.3, -6.6, -11.6, 1.45], [80, 10.3, -6.6, -11.6, 1.44], [80, 18, -6.7, -11.6, 1.43], [79.9, 26, -6.7, -11.6, 1.42], [78, 33.5, -6.8, -11.8, 1.37],
+    [73.7, 40.2, -7, -12, 1.29], [67.6, 44.9, -7, -12.1, 1.28], [60.1, 47.6, -7.1, -12.4, 1.26], [52.1, 47.9, -7.2, -12.6, 1.25], [44.4, 47.7, -7.6, -12.8, 1.28],
+    [36.5, 46.5, -8.3, -13.1, 1.34], [28.9, 44.7, -8.7, -13.2, 1.35], [21, 43.9, -9.7, -13.4, 1.35], [13.2, 44.2, -9.7, -13.4, 1.35], [5.4, 45.7, -8.5, -13.3, 1.35],
+    [-2.2, 48.3, -7.6, -13.2, 1.35], [-9.6, 50.5, -8.2, -13.3, 1.35], [-17.5, 51.8, -9.5, -13.4, 1.35], [-25.2, 51.9, -9.8, -13.4, 1.35], [-33.2, 50.9, -8.9, -13.4, 1.37],
+    [-40.7, 49, -7.9, -13.4, 1.4], [-48.6, 48, -7.9, -13.5, 1.45], [-56.6, 47.9, -8.1, -14.1, 1.62], [-64.3, 47.3, -8.4, -14.5, 1.77], [-71.6, 44, -8.4, -14.6, 1.81],
+    [-77.2, 38.7, -8.6, -14.7, 1.85], [-80.7, 31.6, -8.8, -14.8, 1.9], [-81.7, 23.9, -8.8, -14.8, 1.89], [-80, 16.2, -8.5, -14.7, 1.86], [-75.7, 9.5, -8.3, -14.6, 1.82],
+    [-69.6, 4.7, -8.2, -14.6, 1.8], [-62.1, 2.2, -7.9, -14.4, 1.58], [-54.4, 2, -7.5, -14.1, 1.3], [-46.4, 2, -7.1, -13.5, 1.23], [-38.6, 2, -5.8, -11, 1.13],
+    [-30.6, 2, -5, -9.6, 1.08], [-22.9, 1.6, -4.6, -9.1, 1.05], [-15.4, -1.2, -4.9, -10, 1.04], [-9.5, -6.4, -5.6, -11.6, 1.02], [-5.8, -13.2, -6.2, -11.9, 1.01],
+    [-4.8, -21.1, -7.2, -12.3, 1], [-4.6, -28.8, -7.4, -12.4, 1.01], [-2.1, -36.4, -7.5, -12.6, 1.05], [2.7, -42.4, -7.6, -12.8, 1.09], [9.5, -46.5, -7.5, -12.9, 1.16],
+    [17.3, -47.9, -7.2, -13.4, 1.5], [25.1, -47.9, -6.9, -13.8, 1.75], [33.1, -47.9, -6.7, -14, 1.83], [40.8, -47.9, -6.5, -14.2, 1.95], [48.8, -47.9, -6.5, -14.1, 1.92],
+    [56.6, -47.9, -6.5, -14, 1.86], [64.4, -46.4, -6.5, -13.9, 1.81], [71.3, -42.4, -6.6, -13.4, 1.63], [76.4, -36.6, -6.7, -13.2, 1.55], [79.4, -29.2, -6.6, -12.4, 1.48],
+    [80, -21.5, -6.6, -11.8, 1.42], [80, -13.5, -6.6, -11.8, 1.43], [80, -5.8, -6.6, -11.7, 1.44],
+  ],
+  arches: [{ nom: 'Arc du Quartier', u: 0.6945, y: -3.6, portee: 10.6, tube: 1.3, haut: [0.94, 0.86, 0.68] }],
+  // genre 0 : les colonnes de l'avenue ; 1 : le fût du Phare ; 2 : le socle du Colosse ; 3 : le Temple ; 4 : la loge ; 9 : rien à bâtir
+  // (le corps du Colosse et les étages du Phare, déjà dessinés avec ce qui les porte).
+  colonnes: [
+    ...rang(11, (i) => [56.4, 39.6].map((z, k) => ({ x: 45 - i * 9.2, z, rayon: 0.95, sommet: i + k * 2 === 4 ? -6.4 : i + k * 5 === 9 ? -8.2 : 0.3 }))),
+    { x: PHARE[0], z: PHARE[1], rayon: 12.6, sommet: 2.4, genre: 1 }, { x: PHARE[0], z: PHARE[1], rayon: 7.4, sommet: 9.4, genre: 9 }, { x: PHARE[0], z: PHARE[1], rayon: 4.2, sommet: 19, genre: 9 },
+    { u: 0.826, lat: -8.2, rayon: 2.7, sommet: -10.2, genre: 2 }, { u: 0.826, lat: -8.2, rayon: 2.1, sommet: -7.5, genre: 9 },
+    ...rang(6, (i) => ({ x: -14.5 + i * 3.8, z: -53.4, rayon: 0.75, sommet: 0.2, genre: 3 })),
+    ...rang(4, (i) => ({ x: 92.6, z: -4.6 + i * 4.4, rayon: 0.42, sommet: 1.5, genre: 4 })),
+  ],
+  blocs: [
+    // L'hippodrome : six gradins de chaque côté, et la porte du départ.
+    ...rang(6, (k) => [1, -1].map((c) => ({ x: 80 + c * (7.0 + 1.7 * k + (k === 5 ? 2 : 1.3)), z: 1, cap: 90, long: 23 - k * 0.4, prof: k === 5 ? 2 : 1.3, sommet: -9.7 + 1.75 * k, genre: 'gradin' }))),
+    ...[1, -1].map((c) => ({ x: 80 + c * 7.8, z: 2, long: 1.1, prof: 1.1, sommet: 5.0, genre: 'pylone' })), { x: 80, z: 2, long: 9.4, prof: 0.9, bas: 5.0, sommet: 6.8, genre: 'linteau' },
+    { x: 94.4, z: 2, cap: 90, long: 8.2, prof: 3.0, bas: 1.5, sommet: 2.3, genre: 'toit' },
+    // La grande fresque, au bout de la ligne droite.
+    { x: 80, z: 55.4, long: 11, prof: 1.4, sommet: 1.6, genre: 'fresque' },
+    // Le Temple : le podium, le mur du fond, le toit.
+    { x: -5, z: -56.6, long: 11.6, prof: 4.8, sommet: -9.0, genre: 'podium' }, { x: -5, z: -62.4, long: 14, prof: 4.0, sommet: 1.4, genre: 'cella' }, { x: -5, z: -56.4, long: 11.2, prof: 4.2, bas: 0.2, sommet: 1.9, genre: 'toit' },
+    { x: -18.6, z: -50.6, cap: 90, lat: 1, long: 8.2, prof: 2.4, sommet: 2.2, genre: 'maison' }, // l'aile du Temple : elle ferme le parvis du côté du large
+    ...MAISONS.map(([u, lat, long, prof, sommet]) => ({ u, lat, long, prof, sommet, genre: 'maison' })),
+  ],
+  poutres: [{ a: [21.0, -12.9, 57.4], b: [18.0, -0.7, 38.6], rayon: 0.85 }, { a: [-23.8, -12.9, 38.6], b: [-20.8, -0.7, 57.4], rayon: 0.85 },
+    // Le corps du Colosse, penché vers le chenal : un modèle (js/faune.js), ces deux-là ne sont que l'obstacle.
+    { a: [40.1, -8.2, -38.9], b: [40.1, -3.6, -38.9], rayon: 1.15, genre: 'cachee' }, { a: [40.1, -3.2, -39.1], b: [40.1, 0.9, -41.8], rayon: 1.3, genre: 'cachee' }],
+  veines: [
+    { nom: 'Corde du départ', u: 0.052, long: 30, lat: [-3.2, -4.0, -3.9, -3.2, -3.0], y: [-7.8, -8.6, -8.9, -8.4, -8.0] },
+    { nom: 'Courant de l\'Avenue', u: 0.165, long: 78, lat: [1.2, 3.6, 3.4, -0.2, -3.6, -3.4, -0.8], y: [-5.2, -3.8, -3.6, -4.4, -3.6, -3.8, -5.4], force: 9 },
+    { nom: 'Ronde du Phare', u: 0.405, long: 58, lat: [-2.4, -5.0, -5.8, -5.8, -5.0, -2.4], y: [-9.2, -10.4, -10.8, -10.8, -10.0, -8.6], force: 9 },
+    { nom: 'Passage du Colosse', u: 0.786, long: 38, lat: [-2.6, -9.0, -12.9, -13.1, -9.2, -2.8], y: [-8.2, -7.8, -7.2, -7.2, -7.6, -8.0] },
+    { nom: 'Dernière corde', u: 0.905, long: 21, lat: [-3.0, -3.9, -3.8, -3.2], y: [-8.4, -9.0, -8.9, -8.5] },
+  ],
+  perles: [
+    { nom: 'au bout de la corde du départ', veine: [0, 1] },
+    { nom: 'par-dessus la colonne couchée', u: 0.216, lat: 8.2, y: -6.2 },
+    { nom: 'au bout du courant de l\'Avenue', veine: [1, 1] },
+    { nom: 'au ras du Phare', veine: [2, 0.5] },
+    { nom: 'au bout de la ronde', veine: [2, 1] },
+    { nom: 'en plein saut, en haut de l\'escalier', u: 0.628, lat: 0, y: 1.9 },
+    { nom: 'sous l\'arc du Quartier', u: 0.698, lat: 3.4, y: -9.8 },
+    { nom: 'sur les marches du Temple', u: 0.739, lat: 9.6, y: -6.2 },
+    { nom: 'derrière le Colosse', veine: [3, 0.5] },
+    { nom: 'au bout de la dernière corde', veine: [4, 1] },
+  ],
+  decalages: [[0, 0], [1.7, 0.5], [-1.2, -0.5], [1.2, 0.3], [-1.6, 0.4], [1.6, -0.6], [-1.0, 0.3], [0.9, 0.2], [1.4, 0.3], [1.5, -0.5]],
+};
+
+export const CIRCUITS = { lanternes: LANTERNES, glaces: GLACES, emeraude: EMERAUDE, cite: CITE };
 /** Le circuit d'une mer : rien pour le récif, dont le tracé est celui d'origine. */
 export const circuitDe = (id) => CIRCUITS[id] || null;
