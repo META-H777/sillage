@@ -33,10 +33,11 @@ export const MERS = [
     epreuves: { course: [97, 83, 70.5], perles: [32, 56, 80], traque: [20, 33, 51] },
   },
   {
-    id: 'emeraude', numero: 4, nom: 'Forêt d\'Émeraude', court: 'Émeraude', pret: false, ouvre: 18,
+    id: 'emeraude', numero: 4, nom: 'Forêt d\'Émeraude', court: 'Émeraude', pret: true, ouvre: 18,
     accroche: 'Une forêt de varech géant, des troncs à slalomer et des rais de lumière verte.',
-    creature: { id: 'murene', nom: 'la murène', cri: 'Murène !', conseil: '' },
+    creature: { id: 'murene', nom: 'la murène', cri: 'Murène !', conseil: 'Murène ! Écarte-toi quand elle bondit' },
     vignette: ['#d9f27a', '#57c46a', '#167a5a', '#0a3a3a'],
+    epreuves: { course: [87, 74.5, 63], perles: [26, 46, 68], traque: [22, 38, 60] },
   },
   {
     id: 'cite', numero: 5, nom: 'Cité Engloutie', court: 'Cité', pret: false, ouvre: 28,

@@ -161,6 +161,12 @@ void main() {
       p.x += uMeduse.z * pend * sin(battue * 0.53 + pend * 3.0);
       p.z += uMeduse.z * pend * cos(battue * 0.41 + pend * 2.3 + iDerive.x);
     }
+    #ifdef TOURNE
+      // Des bêtes qui ont un nez (les hippocampes) : chacune regarde de son côté, et pivote lentement sur elle-même.
+      float cap = iDerive.x * 7.0 + 0.6 * sin(uTemps * 0.31 + iDerive.x * 4.0), cCap = cos(cap), sCap = sin(cap);
+      p.xz = vec2(p.x * cCap + p.z * sCap, p.z * cCap - p.x * sCap);
+      n.xz = vec2(n.x * cCap + n.z * sCap, n.z * cCap - n.x * sCap);
+    #endif
     vec3 lieu = iMeduse.xyz + vec3(sin(uTemps * 0.11 + iDerive.x * 3.0), 0.0, cos(uTemps * 0.09 + iDerive.x * 5.0)) * iDerive.y;
     lieu.y += uMeduse.w * sin(battue - 1.1);
     // Elle s'écarte quand Nao passe.
@@ -235,7 +241,7 @@ function suite(graine) {
   return () => ((s = (s * 16807) % 2147483647) / 2147483647);
 }
 
-const BRANCHES = ['BANC', 'CRABE', 'ONDULE', 'MACHOIRE', 'LAMPE', 'MEDUSE', 'AILES', 'POSE', 'LEURRE', 'FEUX', 'APPOINT'];
+const BRANCHES = ['BANC', 'CRABE', 'ONDULE', 'MACHOIRE', 'LAMPE', 'MEDUSE', 'TOURNE', 'AILES', 'POSE', 'LEURRE', 'FEUX', 'APPOINT'];
 const TOUR = Math.PI * 2;
 const HOULE = [0.09, 1.6, 3.2, -0.02]; // la houle des bateaux du récif : montée (m), tangage (°), roulis (°), assiette (m)
 const BALLANT = 0.15;                  // m : ce que la houle ajoute à l'emprise d'un objet qui flotte
@@ -493,11 +499,11 @@ export class Vie {
     this.trianglesCrabe = modele.indices.length / 3;
   }
 
-  /** Des essaims de méduses en suspension près de la ligne : elles pulsent, dérivent sur place, s'écartent devant Nao. */
+  /** Des essaims en suspension près de la ligne : méduses qui pulsent, hippocampes qui se balancent. Ils dérivent sur place et s'écartent devant Nao. */
   construireEssaims(f, M) {
     const THREE = this.THREE, rnd = suite(M.graine), L = this.piste.longueur, modele = f[M.modele], leger = f[M.modele + '_loin'] || modele;
     if (!modele) { console.warn('faune : modèle « ' + M.modele + ' » introuvable'); return; }
-    const mat = this.matiere({ meduse: M.meduse, feux: M.lueur, ...M.matiere }), V = M.voir || {};
+    const mat = this.matiere({ meduse: M.meduse, tourne: M.tourne, feux: M.lueur, ...M.matiere }), V = M.voir || {};
     const haut = M.meduse[1] + 0.1, bas = 0.95; // au-dessus et au-dessous de son origine, à la taille 1
     for (let b = 0; b < M.nombre; b++) {
       const s = (b + 0.5 + (rnd() - 0.5) * 0.6) * L / M.nombre, p = this.piste.pointA(s), t = this.piste.tangenteA(s), l = Math.hypot(t.x, t.z) || 1;

@@ -14,8 +14,8 @@ import { RIVAUX } from '../js/rivaux.js';
 
 const DT = 1 / 60;
 
-/** Une course entière du pilote automatique, qui cesse de battre au-dessus de son allure (m/s). */
-export function courir(allure, TOURS = 3) {
+/** Une course entière du pilote automatique, qui cesse de battre au-dessus de son allure (m/s) et remonte respirer sous « souffle » %. */
+export function courir(allure, TOURS = 3, souffle = 40) {
   // Sans battre, le rival plafonne à 82 % de son allure : c'est en battant qu'il l'atteint.
   const piste = new Piste(), m = new Moteur({ ...REGLAGES, thrust: Math.min(REGLAGES.thrust, REGLAGES.dragSwim * (allure * 0.82) ** 2) });
   m.monde = MONDE;
@@ -23,6 +23,7 @@ export function courir(allure, TOURS = 3) {
   m.reset(d0.x, d0.y, d0.z, Math.atan2(-t0.x, t0.z) * 180 / Math.PI);
   m.armerDepart();
   const pilote = new Pilote(m, piste);
+  pilote.respirerSous = souffle;
   let chocs = 0;
   m.evenements.choc = () => chocs++;
   const images = [];
@@ -54,7 +55,9 @@ for (const mer of MERS.filter((m) => m.pret)) {
   const sortie = {};
   console.log('— ' + mer.nom + ' (' + tours + ' tours)');
   for (const r of RIVAUX) {
-    const c = courir(r.allure, tours);
+    // Il arrive qu'un rival remonte respirer pile sous une voûte et la frôle : il recommence en respirant un peu plus tôt ou plus tard.
+    let c, souffle;
+    for (souffle of [40, 45, 35, 50, 30]) { c = courir(r.allure, tours, souffle); if (c.finie && !c.chocs) break; }
     const vise = recif ? r.vise : Math.round(c.temps * rapports[r.id] * 2) / 2;
     if (recif) rapports[r.id] = r.vise / c.temps;
     // La course est rejouée un rien plus vite ou plus lentement pour tomber pile sur le temps visé : « pas » est la durée

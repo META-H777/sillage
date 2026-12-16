@@ -17,7 +17,7 @@ function monde(texte = '') {
 verifier('quatre épreuves, trois médailles', EPREUVES.length === 4 && NOMS.length === 3 && CLASSES.length === 3, EPREUVES.map((e) => e.id).join(', '));
 verifier('une épreuve inconnue retombe sur la course', epreuve('nimporte').id === 'course' && epreuve('traque').id === 'traque');
 const pretes = MERS.filter((m) => m.pret);
-verifier('trois mers prêtes, deux en chantier', pretes.length === 3 && MERS.length === 5, pretes.map((m) => m.court || m.nom).join(', '));
+verifier('quatre mers prêtes, une en chantier', pretes.length === 4 && MERS.length === 5, pretes.map((m) => m.court || m.nom).join(', '));
 for (const m of pretes) {
   const c = seuils(m.id, 'course'), p = seuils(m.id, 'perles'), t = seuils(m.id, 'traque');
   verifier(m.nom + ' : seuils dans l\'ordre', c[0] > c[1] && c[1] > c[2] && c[2] > 0 && p[0] < p[1] && p[1] < p[2] && p[0] > 0 && t[0] < t[1] && t[1] < t[2] && t[0] > 0,
@@ -38,12 +38,12 @@ verifier('les mers s\'ouvrent dans l\'ordre, avec les seules médailles des mers
 verifier('la Traque : la créature part derrière et accélère', traqueA(0).metres === -TRAQUE.avance && traqueA(0).vitesse === TRAQUE.allure && traqueA(30).vitesse > traqueA(10).vitesse && traqueA(60).metres > traqueA(30).metres);
 verifier('les scores s\'écrivent', formatScore('perles', 1) === '1 perle' && formatScore('perles', 42) === '42 perles' && formatScore('traque', 75.5) === '1:15.50' && formatScore('course', 0) === '-:--.--' && formatScore('duel', 2) === '2 rivaux battus');
 
-// ---- un voyage, du premier plongeon à la troisième mer
+// ---- un voyage, du premier plongeon à la quatrième mer
 const m = monde();
 let o = m.neuf();
-verifier('au départ : le récif, zéro médaille sur 36', o.ici === 'recif' && o.total() === 0 && o.maximum() === 36);
+verifier('au départ : le récif, zéro médaille sur 48', o.ici === 'recif' && o.total() === 0 && o.maximum() === 48);
 verifier('au départ : seul le récif est ouvert', o.ouverte('recif') && !o.ouverte('lanternes') && !o.ouverte('glaces') && !o.ouverte('emeraude'));
-verifier('il manque 3 médailles pour la Baie, 9 pour les Glaces', o.manque('lanternes') === 3 && o.manque('glaces') === 9 && o.prochaine().id === 'lanternes');
+verifier('il manque 3 médailles pour la Baie, 9 pour les Glaces, 18 pour la Forêt', o.manque('lanternes') === 3 && o.manque('glaces') === 9 && o.manque('emeraude') === 18 && o.prochaine().id === 'lanternes');
 verifier('rien à annoncer au départ', o.nouvelles().length === 0);
 verifier('on ne part pas vers une mer fermée', o.aller('lanternes') === false && o.ici === 'recif');
 
@@ -65,14 +65,22 @@ verifier('quatre rivaux battus : trois médailles, pas quatre', o.medailles('rec
 o.noter('lanternes', 'traque', seuils('lanternes', 'traque')[1]);
 o.noter('recif', 'traque', seuils('recif', 'traque')[0]);
 verifier('à 9 médailles la Passe des Glaces s\'ouvre', o.total() === 10 && o.ouverte('glaces') && o.nouvelles().map((x) => x.id).join() === 'glaces', o.total() + ' médailles');
-verifier('les mers en chantier restent fermées, même riche en médailles', !o.ouverte('emeraude') && !o.ouverte('cite') && o.prochaine() === null && o.manque('emeraude') === 0);
+verifier('à 10 médailles la Forêt attend encore : il en manque 8', !o.ouverte('emeraude') && o.manque('emeraude') === 8 && o.prochaine().id === 'emeraude' && o.aller('emeraude') === false);
+m.course.recif = co; m.course.lanternes = seuils('lanternes', 'course')[2]; m.duels.lanternes = 3;
+o.noter('glaces', 'perles', seuils('glaces', 'perles')[1]);
+verifier('à 18 médailles la Forêt d\'Émeraude s\'ouvre', o.total() === 18 && o.ouverte('emeraude') && o.nouvelles().map((x) => x.id).join() === 'emeraude' && o.aller('emeraude') === true, o.total() + ' médailles');
+o.noter('emeraude', 'traque', seuils('emeraude', 'traque')[2]);
+verifier('ses médailles comptent comme les autres', o.medaillesMer('emeraude') === 3 && o.total() === 21);
+o.noter('glaces', 'traque', seuils('glaces', 'traque')[2]); o.noter('glaces', 'perles', seuils('glaces', 'perles')[2]); m.duels.glaces = 4;
+o.noter('recif', 'perles', po); o.noter('recif', 'traque', seuils('recif', 'traque')[2]);
+verifier('la mer en chantier reste fermée, même riche en médailles', o.total() > merDe('cite').ouvre && !o.ouverte('cite') && o.prochaine() === null && o.manque('cite') === 0, o.total() + ' médailles');
 verifier('une mer inconnue n\'est pas ouverte', !o.ouverte('atlantide') && o.aller('atlantide') === false);
 
 // ---- le passe des testeurs
 const t = monde();
 let p = t.neuf();
 p.toutOuvrir(true);
-verifier('le passe ouvre les mers prêtes, pas les chantiers', p.ouverte('glaces') && p.ouverte('lanternes') && !p.ouverte('emeraude') && p.total() === 0 && p.manque('glaces') === 0);
+verifier('le passe ouvre les mers prêtes, pas le chantier', p.ouverte('glaces') && p.ouverte('lanternes') && p.ouverte('emeraude') && !p.ouverte('cite') && p.total() === 0 && p.manque('glaces') === 0);
 p.aller('glaces');
 p = t.neuf();
 verifier('le passe se garde, la mer aussi', p.tout && p.ici === 'glaces');

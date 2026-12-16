@@ -18,7 +18,8 @@
 //   fond       les bêtes qui ne nagent pas en rond. Trois genres :
 //                crabes    ils marchent sur le sable (récif)
 //                essaims   des grappes en suspension qui dérivent sur place (méduses). « cadence » : pulsations (rad/s) ; « meduse » :
-//                          ampleur de la pulsation, hauteur de la cloche (m), balancement des filaments, montée à chaque pulsation (m)
+//                          ampleur de la pulsation, hauteur de la cloche (m), balancement des filaments, montée à chaque pulsation (m).
+//                          « tourne » : des bêtes qui ont un nez (hippocampes) regardent chacune de leur côté
 //                poses     des bêtes couchées sur le relief, hors de l'eau (phoques sur la banquise). « pose » : levée de la tête (m),
 //                          respiration (part de la hauteur), battement des nageoires de derrière (m)
 //   surface    ce qui flotte. Soit « places » : [abscisse le long du tour (m), écart de côté (m), biais du cap (°)], tel que le récif
@@ -145,6 +146,49 @@ export const FAUNE = {
     creature: {
       modele: 'leopard', ondule: [0.20, 1.9, 0], ouverture: 0.70, battement: [3.2, 0.75],
       matiere: { longueur: 3.5, caust: 0.45, rim: 1.0, brillance: 0.6 },
+    },
+  },
+
+  // ---------------------------------------------------------------- Forêt d'Émeraude
+  // Le vert partout, alors les bêtes portent l'orange, l'or et le violet. Garibaldis et sardines d'or entre les troncs,
+  // hippocampes pendus aux lianes, loutres qui font la planche (deux par deux, patte dans la patte), nénuphars le long des
+  // berges, un dragon des feuilles au large, et la murène.
+  emeraude: {
+    fichier: './modeles/faune-emeraude.json',
+    bancs: {
+      graine: 29, nombre: 12, parBanc: 10, especes: [
+        'garibaldi',
+        { modele: 'sardine', parBanc: 18, monte: [0.2, 3.0], rayon: [1.2, 1.9], vitesse: [0.55, 0.35], etage: 1.4, taille: [1.15, 0.5], matiere: { caust: 0.6, rim: 0.6, brillance: 1.0 } },
+      ],
+      ecart: 9, monte: [0.2, 2.6], profondeur: [-11, -1.8], garde: 1.6,
+      rayon: [1.6, 2.4], vitesse: [0.34, 0.2], etage: 1.7, taille: [1.1, 0.7],
+      matiere: { caust: 0.45, rim: 0.5, brillance: 0.35 },
+    },
+    fond: {
+      genre: 'essaims', modele: 'hippocampe', graine: 37, nombre: 9, parEssaim: 4, tourne: true,
+      cote: [2.4, 3.0], monte: [-2.6, 4.2], plafond: -1.9, garde: 1.0,
+      etale: 2.2, etage: 2.0, derive: [0.10, 0.22], cadence: [1.2, 0.7], taille: [0.9, 0.6],
+      meduse: [0, 0.32, 0.16, 0.07],
+      matiere: { caust: 0.35, rim: 0.7, brillance: 0.4 },
+    },
+    surface: [
+      { modele: 'loutres', graine: 111, nombre: 3, cote: [5.5, 10], rayon: 1.4, ligne: 3.6, eau: -2, franc: true, biais: 180, entreEux: 18, taille: [1.25, 0.2],
+        houle: [0.05, 2.6, 4.5, 0.01], matiere: { caust: 0.3, rim: 0.5, brillance: 0.6 } },
+      { modele: 'loutre', graine: 112, nombre: 4, cote: [5, 10], rayon: 1.1, ligne: 3.4, eau: -2, franc: true, biais: 180, entreEux: 12, taille: [1.2, 0.25],
+        houle: [0.05, 3.2, 6.0, 0.01], matiere: { caust: 0.3, rim: 0.5, brillance: 0.6 } },
+      { modele: 'nenuphar', graine: 113, nombre: 14, cote: [7, 14], rayon: 1.7, ligne: 5, eau: -0.5, biais: 180, entreEux: 0.6, taille: [0.85, 0.75],
+        houle: [0.02, 0.7, 0.9, 0.0], matiere: { caust: 0.2, rim: 0.4, brillance: 0.5 } },
+    ],
+    large: {
+      modele: 'dragon', tour: { marge: 30, eau: -6 }, vitesse: 0.026, depart: 1.2,
+      periode: 15, part: 0.46, repos: -2.7, monte: 3.05, pente: 20, nage: 1.3, garde: 1.5,
+      ondule: [0.34, 0.62, 1],
+      matiere: { longueur: 7.4, caust: 0.3, rim: 0.6, brillance: 0.35 },
+    },
+    creature: {
+      modele: 'murene', ondule: [0.85, 1.75, 0], ouverture: 0.66, battement: [3.4, 0.8],
+      lueur: [2.0, 0.12],
+      matiere: { longueur: 4.8, caust: 0.45, rim: 0.35, brillance: 0.6 },
     },
   },
 };

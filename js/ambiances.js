@@ -63,6 +63,33 @@ export const AMBIANCES = {
       coraux: [[0.86, 0.94, 1.0], [0.60, 0.86, 0.98], [0.98, 0.80, 0.90]],
     },
   },
+
+  // La Forêt d'Émeraude : un matin de brume. Le soleil perce la canopée et tombe en larges rais vert et or entre les troncs.
+  emeraude: {
+    ciel: 3,
+    soleil: { hauteur: 38, cap: 78, couleur: [1.0, 0.95, 0.66], force: 0.92 },
+    eauHaut: [0.22, 0.44, 0.32], eauBas: [0.04, 0.14, 0.13], airHaut: [0.74, 0.84, 0.66], airBas: [0.34, 0.42, 0.28],
+    eauClaire: [0.30, 0.76, 0.54], eauProfonde: [0.01, 0.23, 0.29], brumeAir: [0.80, 0.90, 0.68], brume: [0.0215, 0.0034],
+    caustiques: [1.5, 1.5, 0.6],
+    cielBas: [0.12, 0.44, 0.34], cielSoleil: [1.0, 0.94, 0.66],
+    eau: { peuProfond: [0.16, 0.60, 0.42], horizon: [0.88, 0.94, 0.62], haut: [0.42, 0.80, 0.62], soleil: [1.0, 0.95, 0.70] },
+    rayons: { couleur: [0.86, 1.0, 0.50], force: 0.30 },
+    lueur: 0.30, plancton: [0.96, 1.0, 0.60, 0.75],
+    decor: {
+      genre: 'foret',
+      sable: [0.56, 0.53, 0.31], sableClair: [0.78, 0.72, 0.44], roche: [0.10, 0.18, 0.13], rocheClaire: [0.30, 0.42, 0.22],
+      mousse: [0.26, 0.50, 0.15], mousseOr: [0.56, 0.58, 0.15], mousseSombre: [0.10, 0.36, 0.23], clair: [0.98, 0.94, 0.56],
+      air: [0.32, 0.36, 0.20], mousseAir: [0.46, 0.68, 0.22], large: [0.04, 0.20, 0.18], lagune: [0.30, 0.50, 0.30],
+      arche: [0.24, 0.19, 0.11],
+      rocher: { sombre: [0.09, 0.13, 0.12], claire: [0.24, 0.31, 0.24], mousseSombre: [0.10, 0.32, 0.09], mousseClaire: [0.60, 0.82, 0.18], lueur: 0 },
+      varech: { pied: [0.05, 0.22, 0.08], haut: [0.40, 0.66, 0.14], or: [0.88, 0.80, 0.22] },
+      tronc: { bas: [0.15, 0.12, 0.07], haut: [0.46, 0.38, 0.17], mousse: [0.30, 0.52, 0.13], flotteur: [0.86, 0.80, 0.26] },
+      algues: [[0.78, 0.16, 0.24], [0.92, 0.34, 0.30], [0.62, 0.16, 0.42]],
+      coraux: [[1.0, 0.46, 0.36], [0.98, 0.36, 0.60], [1.0, 0.66, 0.22], [0.74, 0.44, 0.96]],
+      rais: { cap: 78, penche: 0.34 },
+      feuillesA: 50, // m : au-delà, sous l'eau, les feuilles ne sont plus dessinées (js/rendu.js)
+    },
+  },
 };
 
 export const ambiance = (id) => AMBIANCES[id] || AMBIANCES.recif;

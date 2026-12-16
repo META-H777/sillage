@@ -32,9 +32,10 @@ const U = {
   uSoleilDir: { value: SOLEIL },
   uSoleilCouleur: { value: peinte(1, 0.88, 0.66).multiplyScalar(1.05) },
   uGrain: { value: null }, // petite image de bruit qui se répète : le grain des matières
+  uFeuilles: { value: null }, // image de feuillage qui se répète : le tapis de la Forêt d'Émeraude (rien dans les autres mers)
   // Ce qui change d'une mer à l'autre (js/ambiances.js) ; les valeurs de départ sont celles du Récif du Couchant.
   uCaustTeinte: { value: new THREE.Vector3(1.7, 1.3, 0.6) }, // la couleur des caustiques : dorées au couchant, bleues sous la lune
-  uCielMode: { value: 0 },                                   // 0 couchant, 1 nuit de pleine lune, 2 aube polaire
+  uCielMode: { value: 0 },                                   // 0 couchant, 1 nuit de pleine lune, 2 aube polaire, 3 matin de brume en forêt
   uLueur: { value: 0 },                                      // force de ce qui luit de lui-même dans le décor
   uAppoint: { value: new THREE.Vector3(0, 0, 0) },           // lumière d'appoint sur les dauphins, pour qu'ils restent lisibles de nuit
 };
@@ -226,7 +227,63 @@ vec3 cielPolaire(vec3 dir, float fin) {
   return c;
 }
 
+// Le matin de brume de la Forêt d'Émeraude : ciel d'or et de vert tendre, soleil voilé d'où partent de larges rais, et tout autour
+// la forêt : trois rangs de cimes, de plus en plus sombres, les pieds dans la brume.
+// Les cimes d'un rang d'arbres : « n » têtes autour de l'horizon, rondes ou pointues, de tailles mêlées, qui se recouvrent.
+float cimes(float az, float n, float graine) {
+  float x = (az / 6.28318 + 0.5) * n, m = 0.0;
+  for (int k = -1; k <= 1; k++) {
+    float id = floor(x) + float(k), h = h21(vec2(mod(id, n), graine)), g = h21(vec2(mod(id, n), graine + 5.3));
+    float d = abs(x - id - 0.5 - (h - 0.5) * 0.8) / (0.50 + 0.45 * g);
+    float ronde = sqrt(sat(1.0 - d * d)), pointe = sat(1.0 - d * 1.15);
+    m = max(m, (0.40 + 0.60 * h) * mix(ronde, pointe, step(0.66, g)));
+  }
+  return m;
+}
+// Hauteur d'une lisière dans la direction « az » : des dos de collines, de grands arbres, de plus petits, et le grain des feuilles.
+// Elle fait le tour de l'horizon sans couture.
+float lisiere(float az, float n, float graine, float haut) {
+  vec2 rond = vec2(cos(az), sin(az));
+  float dos = bruit2(rond * 2.4 + graine) * 0.6 + bruit2(rond * 6.0 + graine * 1.7) * 0.4;
+  float feuilles = bruit2(rond * n * 0.55 + graine) * 0.6 + bruit2(rond * n * 1.4 + graine) * 0.4;
+  return haut * (0.16 + 0.70 * dos + 0.34 * cimes(az, n, graine) + 0.16 * cimes(az, n * 2.0 + 7.0, graine + 1.0) + 0.16 * (feuilles - 0.5));
+}
+vec3 cielDeForet(vec3 dir, float fin) {
+  float h = max(dir.y, 0.0);
+  vec3 sun = normalize(uSoleilDir);
+  float s = sat(dot(dir, sun));
+  float cote = pow(sat(dot(normalize(dir.xz + 0.0001), normalize(sun.xz))), 2.0);
+  vec3 c = mix(ecran(vec3(0.96, 0.95, 0.72)), ecran(vec3(0.76, 0.90, 0.68)), smoothstep(0.0, 0.18, h));
+  c = mix(c, ecran(vec3(0.46, 0.78, 0.72)), smoothstep(0.14, 0.48, h));
+  c = mix(c, ecran(vec3(0.18, 0.54, 0.64)), smoothstep(0.44, 1.0, h));
+  c += uSoleilCiel * (pow(s, 4.0) * 0.22 + pow(s, 30.0) * 0.50);
+  if (fin > 0.5) {
+    // Les rais : des traits de lumière qui tournent autour du soleil, très lentement.
+    vec3 cotS = normalize(cross(sun, vec3(0.0, 1.0, 0.0)));
+    vec2 pl = normalize(vec2(dot(dir, cotS), dot(dir, cross(cotS, sun))) + 0.00001);
+    float rai = bruit2(pl * 4.2 + vec2(uTemps * 0.03, 7.0)) * 0.6 + bruit2(pl * 11.0 - vec2(0.0, uTemps * 0.04)) * 0.4;
+    c += uSoleilCiel * smoothstep(0.42, 0.78, rai) * pow(s, 2.5) * 0.26;
+  }
+  vec2 q = dir.xz / (h + 0.12) * 0.46 + vec2(uTemps * 0.004, 0.0);
+  float n = fbm(q), couv = smoothstep(0.50, 0.80, n) * smoothstep(0.02, 0.14, h);
+  c = mix(c, mix(ecran(vec3(0.80, 0.91, 0.80)), ecran(vec3(1.0, 0.98, 0.84)), sat(cote + s * 0.4)), couv * mix(0.35, 0.60, fin));
+  c += uSoleilCiel * smoothstep(0.99885, 0.99935, s) * 2.6 * (1.0 - couv * 0.7) * fin;
+  if (fin < 0.5) return mix(c, ecran(vec3(0.20, 0.46, 0.32)), 0.55 * (1.0 - smoothstep(0.03, 0.16, h))); // le reflet : la lisière y fait une ombre verte
+  float az = atan(dir.x, dir.z);
+  vec3 voile = mix(ecran(vec3(0.70, 0.88, 0.70)), ecran(vec3(1.0, 0.95, 0.70)), cote * 0.85);
+  float l1 = lisiere(az, 84.0, 3.0, 0.170), l2 = lisiere(az, 60.0, 11.0, 0.108), l3 = lisiere(az, 42.0, 23.0, 0.062);
+  // Chaque rang : sombre à la cime, noyé de brume au pied, ourlé de jour du côté du soleil.
+  vec3 r1 = mix(mix(ecran(vec3(0.46, 0.72, 0.60)), voile, 0.45), voile, 0.55 * smoothstep(0.10, 0.0, dir.y));
+  vec3 r2 = mix(ecran(vec3(0.24, 0.53, 0.40)), voile, 0.20 + 0.55 * smoothstep(0.075, 0.0, dir.y));
+  vec3 r3 = mix(ecran(vec3(0.09, 0.31, 0.21)), voile, 0.04 + 0.42 * smoothstep(0.045, 0.0, dir.y));
+  c = mix(c, r1 + uSoleilCiel * 0.10 * cote * smoothstep(0.022, 0.0, l1 - dir.y), smoothstep(l1 + 0.0035, l1 - 0.0035, dir.y) * 0.88);
+  c = mix(c, r2 + uSoleilCiel * 0.08 * cote * smoothstep(0.014, 0.0, l2 - dir.y), smoothstep(l2 + 0.0025, l2 - 0.0025, dir.y));
+  c = mix(c, r3 + uSoleilCiel * 0.05 * cote * smoothstep(0.008, 0.0, l3 - dir.y), smoothstep(l3 + 0.002, l3 - 0.002, dir.y));
+  return c;
+}
+
 vec3 cielDuSoir(vec3 dir, float fin) {
+  if (uCielMode > 2.5) return cielDeForet(dir, fin);
   if (uCielMode > 1.5) return cielPolaire(dir, fin);
   if (uCielMode > 0.5) return cielDeNuit(dir, fin);
   float h = max(dir.y, 0.0);
@@ -330,6 +387,9 @@ const SURFACE_FS = /* glsl */`
 uniform sampler2D map; uniform vec3 uTeinte; uniform vec3 uEmission;
 uniform float uCaust; uniform float uRim; uniform float uLisse; uniform float uOpacite; uniform float uTranslu;
 uniform sampler2D uGrain; uniform float uGrainF;
+#ifdef SYLVE
+uniform sampler2D uFeuilles;
+#endif
 uniform float uLueur; uniform vec3 uAppoint;
 #ifdef ECLAIRE
 varying vec3 vLum;
@@ -536,6 +596,14 @@ void main() {
     float rides = sin(vPos.x * 5.2 + sin(vPos.z * 1.3) * 1.9 + vPos.z * 1.2) * 0.5 + 0.5;
     albedo *= 1.0 - vCol.a * 0.13 * smoothstep(0.25, 0.95, rides);
   #endif
+  #ifdef SYLVE
+    // Le tapis de la forêt : une image de feuilles serrées, posée sur les parois et sur la mousse, sans couture d'un versant à l'autre.
+    vec3 po = n * n; po *= po; po /= po.x + po.y + po.z;
+    vec3 fe = texture2D(uFeuilles, vPos.zy * 0.17).rgb * po.x + texture2D(uFeuilles, vPos.xz * 0.17 + 0.37).rgb * po.y + texture2D(uFeuilles, vPos.xy * 0.17 + 0.71).rgb * po.z;
+    vec3 feuillu = albedo * (0.20 + 1.85 * fe.r);
+    feuillu = mix(feuillu, feuillu * vec3(1.80, 1.20, 0.50), fe.g * 0.60);
+    albedo = mix(albedo, feuillu, (1.0 - vCol.a) * 0.92);
+  #endif
   vec3 c = eclairer(albedo, n, vPos, V, uCaust, uRim) + uEmission;
   #ifdef LUEUR
     // Ce qui luit de lui-même (lampions, mousses, coraux de nuit, cristaux) : le poids est peint sommet par sommet.
@@ -580,6 +648,7 @@ function surface(o = {}) {
   if (o.grain) defines.GRAIN = 1;
   if (o.lueur) defines.LUEUR = 1;
   if (o.eclaire) defines.ECLAIRE = 1;
+  if (o.sylve) defines.SYLVE = 1;
   return new THREE.ShaderMaterial({
     defines,
     uniforms: {
@@ -676,6 +745,37 @@ function imageGrain() {
     ctx.putImageData(img, 0, 0);
   });
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** Image de feuillage 256 × 256 qui se répète sans couture : des feuilles qui pendent, rangée sur rangée, comme des tuiles.
+    Rouge : clair ou sombre ; vert : la part d'or. Sans le moindre triangle, elle habille les parois de la Forêt d'Émeraude. */
+function imageFeuilles() {
+  const N = 256, RANGS = 8, PAR = 9, pas = N / RANGS, large = N / PAR;
+  const h = (a, b, c) => { const v = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const tex = toile(N, N, (g) => {
+    g.fillStyle = 'rgb(26,20,0)'; g.fillRect(0, 0, N, N);
+    for (let r = RANGS + 3; r >= -4; r--) { // de bas en haut : chaque rangée recouvre le pied de la suivante
+      for (let k = -2; k <= PAR + 1; k++) {
+        const a = ((r % RANGS) + RANGS) % RANGS, b = ((k % PAR) + PAR) % PAR;
+        const x = (k + (a % 2) * 0.5 + (h(a, b, 1) - 0.5) * 0.55) * large, y = (r + (h(a, b, 2) - 0.5) * 0.5) * pas;
+        const L = pas * (1.55 + h(a, b, 3) * 0.75), l = large * (0.40 + h(a, b, 4) * 0.20), penche = (h(a, b, 5) - 0.5) * 0.75;
+        const clair = 0.42 + h(a, b, 6) * 0.42, or = Math.pow(h(a, b, 7), 2.2);
+        const ton = (v, o) => `rgb(${Math.round(Math.min(1, v) * 255)},${Math.round(Math.min(1, or * o) * 255)},0)`;
+        g.save(); g.translate(x, y); g.rotate(penche);
+        const d = g.createLinearGradient(0, 0, 0, L);
+        d.addColorStop(0, ton(clair * 0.30, 0.2)); d.addColorStop(0.45, ton(clair * 0.80, 0.7)); d.addColorStop(1, ton(clair * 1.18, 1));
+        const lame = () => { g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(l * 1.15, L * 0.25, l * 0.95, L * 0.72, 0, L); g.bezierCurveTo(-l * 0.95, L * 0.72, -l * 1.15, L * 0.25, 0, 0); };
+        g.save(); g.translate(1.5, 3.5); g.fillStyle = 'rgba(8,6,0,0.55)'; lame(); g.fill(); g.restore(); // son ombre sur la rangée du dessous
+        g.fillStyle = d; lame(); g.fill();
+        g.fillStyle = 'rgba(255,60,0,0.10)'; g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(l * 1.15, L * 0.25, l * 0.95, L * 0.72, 0, L); g.closePath(); g.fill(); // un versant au jour
+        g.strokeStyle = 'rgba(10,8,0,0.35)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, L * 0.06); g.lineTo(0, L * 0.92); g.stroke();
+        g.restore();
+      }
+    }
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -849,7 +949,8 @@ export class Rendu {
     const groupe = this.mer, R = this.amb.decor || null, libre = !!R;
     const decor = construireDecor(this.piste, R);
     this.triangles = decor.triangles;
-    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55, eclaire: !!decor.lueurs });
+    if (decor.rais && !U.uFeuilles.value) U.uFeuilles.value = imageFeuilles();
+    const matFond = surface({ couleur: true, caust: 1.05, rim: 0, lisse: 1, fond: true, grain: 0.55, eclaire: !!decor.lueurs, sylve: !!decor.rais });
     const matSolide = surface({ couleur: true, caust: 0.4, rim: 0.4 });
     const matSouple = surface({ couleur: true, caust: 0.3, rim: 0.4, souple: 0.22, double: true, lueur: libre });
     const matLisse = surface({ couleur: true, caust: 0.55, rim: 0.4, lisse: 1, grain: 1, lueur: libre });
@@ -860,14 +961,16 @@ export class Rendu {
     // Le décor est rangé par portions de circuit : on n'affiche que celles qui sont à portée de vue.
     this.secteurs = decor.secteurs.map((s) => {
       const g = new THREE.Group();
-      const ajouter = (tab, mat) => { if (tab.positions.length) g.add(new THREE.Mesh(geometrie(tab), mat)); };
-      ajouter(s.solide, matSolide); ajouter(s.souple, matSouple); ajouter(s.lisse, matLisse); ajouter(s.lames, matLames);
+      const ajouter = (tab, mat) => { if (!tab.positions.length) return null; const m = new THREE.Mesh(geometrie(tab), mat); g.add(m); return m; };
+      ajouter(s.solide, matSolide); ajouter(s.souple, matSouple); ajouter(s.lisse, matLisse);
+      const lames = ajouter(s.lames, matLames);
       groupe.add(g);
       const boule = new THREE.Box3().setFromObject(g).getBoundingSphere(new THREE.Sphere());
-      return { groupe: g, centre: boule.center, rayon: boule.radius };
+      return { groupe: g, lames: R && R.feuillesA ? lames : null, centre: boule.center, rayon: boule.radius };
     });
     this.lampions = null;
     if (decor.feux && decor.feux.length) this.construireLampions(decor.feux);
+    this.raisDecor = decor.rais || null; // les grands rais de la forêt, s'il y en a (voir construireLumieres)
   }
 
   /** Les fruits de lumière des lampions : une image lumineuse par lampion, qui se balance comme sa tige.
@@ -977,8 +1080,60 @@ export class Rendu {
     if (this.vie && this.vie.changer) this.vie.changer(piste, id).catch((e) => console.warn('vie de la mer absente :', e.message));
   }
 
+  /** Les grands rais de la forêt : des colonnes de lumière larges et striées, qui font toujours face au regard.
+      Leur place est choisie avec le décor (js/decor.js, « semerRais ») : chacun tombe sur sa flaque de soleil. */
+  construireRais(rais) {
+    const ry = this.amb.rayons, haut = [], axe = [], coin = [], info = [], idx = [];
+    rais.forEach((r, i) => {
+      for (const [u, v] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { haut.push(r.x, 0, r.z); axe.push(r.bx - r.x, r.by, r.bz - r.z); coin.push(u, v); info.push(r.large, r.phase, r.force); }
+      idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(haut, 3));
+    g.setAttribute('axe', new THREE.Float32BufferAttribute(axe, 3));
+    g.setAttribute('coin', new THREE.Float32BufferAttribute(coin, 2));
+    g.setAttribute('aInfo', new THREE.Float32BufferAttribute(info, 3));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      uniforms: { ...U, uCouleur: { value: peinte(ry.couleur[0], ry.couleur[1], ry.couleur[2]).multiplyScalar(ry.force) } },
+      vertexShader: /* glsl */`
+        attribute vec3 axe; attribute vec2 coin; attribute vec3 aInfo;
+        varying vec2 vQ; varying vec3 vPos; varying float vF; varying float vPh;
+        void main() {
+          vec3 a = normalize(axe), p = position + axe * coin.y, vers = cameraPosition - position;
+          vec3 ecart = vers - a * dot(vers, a);                        // de l'axe du rai à la caméra
+          float d = length(ecart);
+          vec3 cote = normalize(cross(a, ecart + vec3(0.0001, 0.0, 0.0)));
+          p += cote * coin.x * aInfo.x * (1.0 + 0.6 * coin.y);         // il s'élargit en descendant
+          vQ = coin; vPos = p; vPh = aInfo.y;
+          vF = aInfo.z * mix(0.12, 1.0, smoothstep(0.6, 5.0, d));      // on nage au travers : tout près, il s'efface au lieu de voiler l'image
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: /* glsl */`
+        uniform vec3 uCouleur;
+        varying vec2 vQ; varying vec3 vPos; varying float vF; varying float vPh;
+        ${COMMUN}
+        void main() {
+          float u = vQ.x, v = vQ.y, g = vPh * 40.0;
+          float bord = 1.0 - u * u;
+          float stries = 0.62 + 0.38 * sin(u * 7.0 + g + uTemps * 0.30) * sin(u * 15.0 - uTemps * 0.43 + g * 1.7);
+          float a = bord * bord * stries * pow(1.0 - v, 1.15) * smoothstep(0.0, 0.05, v) * (0.82 + 0.18 * sin(uTemps * 0.8 + g));
+          gl_FragColor = vec4(uCouleur * a * vF * visibilite(vPos), 1.0);
+          #include <colorspace_fragment>
+        }`,
+      // Fondu « écran » et non addition : dix rais l'un derrière l'autre éclairent sans jamais brûler l'image.
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    m.frustumCulled = false;
+    m.renderOrder = 10;
+    this.rayons = m;
+    this.mer.add(m);
+  }
+
   /** Rayons de lumière qui descendent de la surface. */
   construireLumieres() {
+    if (this.raisDecor && this.raisDecor.length) { this.construireRais(this.raisDecor); return; }
     const tex = this.texRayon = this.texRayon || toile(64, 128, (g, w, h) => {
       const img = g.createImageData(w, h);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -1683,7 +1838,12 @@ export class Rendu {
       this.eau.material.depthWrite = sous;
       this.rayons.visible = sous;
     }
-    for (const s of this.secteurs) s.groupe.visible = !sous || s.centre.distanceTo(cam) < this.portee + s.rayon;
+    for (const s of this.secteurs) {
+      const d = s.centre.distanceTo(cam) - s.rayon;
+      s.groupe.visible = !sous || d < this.portee;
+      // La forêt a des feuilles par dizaines de milliers : loin sous l'eau, on garde les troncs et on laisse les feuilles à la brume.
+      if (s.lames) s.lames.visible = !sous || d < this.amb.decor.feuillesA;
+    }
     for (let i = 0; i < this.anneaux.length; i++) {
       const a = this.anneaux[i];
       a.pulse = Math.max(0, a.pulse - dt * 2.5);

@@ -77,18 +77,19 @@ verifier('les articles déjà sortis gardent leur prix',
 verifier('soleil reste la robe de la médaille d\'or', [soleil.medaille, soleil.palmares], [3, undefined]);
 
 // Robes à mériter par le palmarès de l'Odyssée
-const lanterne = trouver('robe', 'lanterne'), givre = trouver('robe', 'givre'), odyssee = trouver('robe', 'odyssee');
+const lanterne = trouver('robe', 'lanterne'), givre = trouver('robe', 'givre'), feuillage = trouver('robe', 'feuillage'), odyssee = trouver('robe', 'odyssee');
 b = boite();
 g = new Garage(b.lire, b.ecrire, 0);
 g.gagner(5000);
 verifier('palmarès vide par défaut', g.palmares, { total: 0 });
 verifier('lanterne : pas sans médailles, ne se vend pas, ne s\'achète pas', [g.possede('robe', lanterne), g.vendu(lanterne), g.peutAcheter('robe', lanterne), g.acheter('robe', lanterne), g.equiper('robe', lanterne)], [false, false, false, false, false]);
 verifier('lanterne : il manque 6 médailles', [g.aMeriter(lanterne), g.avancement(lanterne), g.manque(lanterne)], [true, 0, 6]);
-g.palmares = { total: 30, recif: 12, lanternes: 5, glaces: 12 };
+g.palmares = { total: 35, recif: 12, lanternes: 5, glaces: 12, emeraude: 6 };
 verifier('lanterne : seules les médailles de sa mer comptent', [g.possede('robe', lanterne), g.manque(lanterne)], [false, 1]);
-verifier('givre et odyssée : gagnées', [g.possede('robe', givre), g.possede('robe', odyssee)], [true, true]);
+verifier('givre, feuillage et odyssée : gagnées', [g.possede('robe', givre), g.possede('robe', feuillage), g.possede('robe', odyssee)], [true, true, true]);
 g.palmares = { total: 23, recif: 11, lanternes: 6, glaces: 6 };
 verifier('lanterne : gagnée à 6 médailles dans la baie', [g.possede('robe', lanterne), g.equiper('robe', lanterne), g.robe.id], [true, true, 'lanterne']);
+verifier('feuillage : la forêt n\'a encore rien donné, il manque 6 médailles', [g.possede('robe', feuillage), g.manque(feuillage)], [false, 6]);
 verifier('odyssée : 24 médailles au total, pas 23', [g.possede('robe', odyssee), g.manque(odyssee)], [false, 1]);
 verifier('un article à mériter n\'est jamais « à portée »', g.aPortee().article.id, 'corail');
 verifier('palmarès abîmé : rien n\'est gagné', (() => { const x = new Garage(() => null, () => {}, 0, { total: 'beaucoup', lanternes: NaN }); return [x.possede('robe', lanterne), x.possede('robe', odyssee)]; })(), [false, false]);
@@ -120,16 +121,16 @@ verifier('achat au prix remisé', [g.acheter('robe', orque, 270), g.coquillages,
 verifier('la remise ne s\'applique pas à une robe à mériter', g.acheter('robe', lanterne, 0), false);
 
 // Ce qui reste à vendre
-g = new Garage(() => JSON.stringify({ coquillages: 0, robes: ['corail', 'koi'], sillages: ['lucioles'] }), () => {}, 3, { total: 60, recif: 12, lanternes: 12, glaces: 12 });
+g = new Garage(() => JSON.stringify({ coquillages: 0, robes: ['corail', 'koi'], sillages: ['lucioles'] }), () => {}, 3, { total: 60, recif: 12, lanternes: 12, glaces: 12, emeraude: 12 });
 const reste = g.resteAVendre();
 verifier('reste à vendre : ni les achats, ni la robe de départ, ni les articles à mériter',
-  reste.some((c) => ['corail', 'koi', 'lucioles', 'nao', 'bulles', 'soleil', 'lanterne', 'givre', 'odyssee'].includes(c.article.id)), false);
+  reste.some((c) => ['corail', 'koi', 'lucioles', 'nao', 'bulles', 'soleil', 'lanterne', 'givre', 'feuillage', 'odyssee'].includes(c.article.id)), false);
 verifier('reste à vendre : tout le reste y est', reste.length, [...ROBES, ...SILLAGES].filter((a) => a.prix > 0).length - 3);
 
 // Catalogue
 const tout = [...ROBES.map((a) => ['robe', a]), ...SILLAGES.map((a) => ['sillage', a])];
 const vendus = tout.filter(([, a]) => a.prix > 0);
-verifier('quinze robes, sept sillages', [ROBES.length, SILLAGES.length], [15, 7]);
+verifier('seize robes, sept sillages', [ROBES.length, SILLAGES.length], [16, 7]);
 verifier('identifiants uniques', new Set(tout.map(([r, a]) => r + ':' + a.id)).size, tout.length);
 verifier('noms uniques', new Set(tout.map(([, a]) => a.nom)).size, tout.length);
 verifier('chaque article a un nom, un texte et une rareté connue', tout.filter(([, a]) => !(a.nom && a.texte && a.texte.length > 10 && RARETES[a.rarete])).map(([, a]) => a.id), []);
