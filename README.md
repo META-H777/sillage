@@ -19,9 +19,11 @@ Cinq mers jouables : Récif du Couchant, Baie des Lanternes, Passe des Glaces, F
 
 Les médailles ouvrent les mers suivantes (3 pour la deuxième, 9 pour la troisième, 18 pour la quatrième, 28 pour la cinquième). Les coquillages gagnés en jouant s'échangent contre des robes et des sillages, au Garage ou dans les offres du jour de la Boutique ; rien ne s'achète avec de l'argent. Dans Réglages, « Toutes les mers ouvertes » sert aux testeurs.
 
-## La musique
+## Le son
 
-Le navigateur joue tout en direct, sans fichier audio, sauf le thème du menu (`musique/menu.mp3`). Les cinq mers partagent le même tempo, 100 battements par minute, qui est le rythme de nage de Nao, et le même thème ; chacune a ses accords, ses instruments et sa salle :
+**Retiré du jeu pour l'instant** : ni musique, ni bruitages, ni boutons. Tout est gardé en réserve et revient en entier avec `SON = true` dans `js/main.js`.
+
+Ce qui est en réserve : le navigateur joue tout en direct, sans fichier audio, sauf le thème du menu (`musique/menu.mp3`). Les cinq mers partagent le même tempo, 100 battements par minute, qui est le rythme de nage de Nao, et le même thème ; chacune a ses accords, ses instruments et sa salle :
 
 - Récif du Couchant : des cloches et une corde pincée.
 - Baie des Lanternes : une voix de sirène, un célesta, des gouttes d'eau.

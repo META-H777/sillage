@@ -39,8 +39,11 @@ const ADRESSE = 'https://meta-h777.github.io/sillage/';
 // La nage a changé (plus rapide, avec du dérapage) : les temps d'avant ne se comparent plus. Changer ce numéro
 // efface le record et son fantôme au prochain lancement ; coquillages, garage et rivaux battus restent.
 const CLE_NAGE = 'sillage.nage', NAGE = '3';
-const MUET = /[?&]muet\b/.test(location.search); // pour les essais automatiques
+// Le son est retiré du jeu pour l'instant (17 décembre 2026), à revoir plus tard. SON = true le rend en entier : musique,
+// bruitages, boutons et touche M. D'ici là rien n'est joué, ni même téléchargé.
+const SON = false;
 const SOURD = /[?&]sourd\b/.test(location.search); // essais du son : tout tourne, rien ne sort des haut-parleurs
+const MUET = /[?&]muet\b/.test(location.search) || (!SON && !SOURD); // « ?muet » : pour les essais automatiques
 // Les temps à battre de chaque mer sont dans js/mers.js (« epreuves ») ; les règles des médailles dans js/odyssee.js.
 const podiumDe = (mer) => seuils(mer, 'course').map((temps, k) => ({ nom: CLASSES[k], titre: NOMS[k], temps }));
 const majuscule = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -59,7 +62,7 @@ const el = {
   vitesse: $('vitesse'), souffle: $('souffle'), jauge: $('jauge'), souffleTitre: $('souffle-titre'), rythme: $('rythme'), pulsation: $('pulsation'),
   qualite: $('qualite'), message: $('message'), alerte: $('alerte'), joyBase: $('joy-base'), joyPouce: $('joy-pouce'), joyRepos: $('joy-repos'),
   titre: $('titre'), plonger: $('plonger'), lagon: $('lagon'), fondu: $('fondu'), jouer: $('jouer'), arrivee: $('arrivee'), arriveeTitre: $('arrivee-titre'), arriveeTemps: $('arrivee-temps'),
-  arriveeDetail: $('arrivee-detail'), rejouer: $('rejouer'), son: $('son'), recommencer: $('recommencer'), chargement: $('chargement'), aide: $('aide'),
+  arriveeDetail: $('arrivee-detail'), rejouer: $('rejouer'), son: $('son'), recommencer: $('recommencer'), chargement: $('chargement'), aide: $('aide'), aideSon: $('aide-son'),
   objectif: $('objectif'), etiquette: $('etiquette'), lecon: $('lecon'), leconEtape: $('lecon-etape'), leconTexte: $('lecon-texte'), leconPas: $('lecon-pas'),
   passer: $('passer'), palmares: $('palmares'), revoir: $('revoir'), podium: $('podium'), arriveeSuite: $('arrivee-suite'),
   halo: $('halo'), son2: $('son-2'), lagonObjectif: $('lagon-objectif'), lagonMedailles: $('lagon-medailles'), versLagon: $('vers-lagon'),
@@ -510,7 +513,7 @@ class Partie {
     window.addEventListener('keydown', (e) => {
       if (e.repeat || (e.target && e.target.tagName === 'INPUT')) return; // dans un champ, on écrit
       if (e.code === 'KeyR' && !this.demo && !this.ecole && !this.enVersus) this.recommencer();
-      if (e.code === 'KeyM') this.basculerSon();
+      if (SON && e.code === 'KeyM') this.basculerSon();
       const panneau = !el.reglages.hidden || !el.bientot.hidden || !el.carnet.hidden || !el.defi.hidden || !el.rivaux.hidden || !!(el.versus && !el.versus.hidden) || !!(el.carte && !el.carte.hidden) || !!(el.annonce && !el.annonce.hidden);
       if (e.code === 'KeyP' && !panneau) { if (this.enPause) this.reprendre(); else this.pauser(); return; }
       if (this.fin && !this.fin.fini && e.code !== 'Enter') this.passerFin();
@@ -560,7 +563,9 @@ class Partie {
   }
 
   afficherSon() {
+    if (el.aideSon) el.aideSon.hidden = !SON;
     for (const b of [el.son, el.son2]) {
+      b.hidden = !SON;
       b.setAttribute('aria-pressed', this.sons.voulu ? 'true' : 'false');
       b.textContent = this.sons.voulu ? 'Son : oui' : 'Son : non';
     }
